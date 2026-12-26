@@ -20,6 +20,9 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body data-theme="vermilion">
+  <!-- Lớp hiệu ứng nền động (app.js vẽ), nằm dưới toàn bộ giao diện -->
+  <canvas id="ambient-canvas" class="ambient-canvas" aria-hidden="true"></canvas>
+
   <div class="zine-shell">
     <!-- ==================== GÁY TẠP CHÍ DỌC (DESKTOP) ==================== -->
     <aside class="spine" aria-label="Gáy điều hướng Noteka">
@@ -42,6 +45,9 @@
       <div class="spine__tools">
         <button type="button" id="btn-sound-toggle" class="spine-icon" title="Bật/Tắt tiếng giấy & đóng dấu" aria-pressed="true">
           <span class="mono-xs" id="sound-label">SFX</span>
+        </button>
+        <button type="button" id="btn-ambient-toggle" class="spine-icon" title="Đổi hiệu ứng nền động" aria-label="Đổi hiệu ứng nền động" aria-pressed="true">
+          <span class="mono-xs" id="ambient-label">FX</span>
         </button>
         <button type="button" id="btn-print-zine" class="spine-icon" title="Xuất tờ Zine 2 cột (In / PDF)">
           <span class="mono-xs">PRT</span>
@@ -331,7 +337,7 @@
             </div>
           </div>
 
-          <!-- Sổ mở đôi 2 cột (Desktop) / Trượt tầng (Mobile) -->
+          <!-- Sổ mở đôi 2 cột (>= 820px) / 3 cột (>= 1160px) / Trượt tầng (Mobile) -->
           <div id="dict-layout" class="dict-layout">
             <aside id="dict-sidebar" class="dict-sidebar" aria-label="Mục lục 2 tầng">
               <div class="index-block">
@@ -349,7 +355,7 @@
                 <button type="button" id="btn-mobile-back-tree" class="zine-btn zine-btn--ghost zine-btn--sm">← Mục lục chủ đề</button>
               </div>
 
-              <!-- Danh sách từ -->
+              <!-- Cột 2: Danh sách từ + tra cứu trực tuyến -->
               <div id="dict-word-list-panel" class="dict-panel">
                 <div class="dict-panel__head">
                   <div>
@@ -363,10 +369,36 @@
                     Gom nhánh sang Flashcard →
                   </button>
                 </div>
+
+                <section id="dict-online-box" class="online-box is-hidden" aria-label="Kết quả từ điển trực tuyến" aria-live="polite">
+                  <div class="online-box__head">
+                    <span class="mono-xs accent-text">TỪ ĐIỂN TRỰC TUYẾN</span>
+                    <a id="dict-online-oxford" class="online-link" href="https://www.oxfordlearnersdictionaries.com/" target="_blank" rel="noopener noreferrer">Oxford ↗</a>
+                  </div>
+                  <!--
+                    Khuôn app.js đổ vào #dict-online-results:
+                    <article class="online-card">
+                      <div class="online-card__head">
+                        <h3 class="online-card__term">word</h3>
+                        <span class="online-card__phonetic">/wɜːd/</span>
+                      </div>
+                      <div class="online-sense">
+                        <div class="online-sense__body">
+                          <span class="tag tag--soft">noun</span>
+                          <p class="online-sense__def">Definition</p>
+                          <p class="online-sense__example">Example</p>
+                        </div>
+                        <button type="button" class="zine-btn zine-btn--accent zine-btn--sm online-add">+ Nạp vào tủ</button>
+                      </div>
+                    </article>
+                  -->
+                  <div id="dict-online-results" class="online-results"></div>
+                </section>
+
                 <div id="dict-word-list" class="lex-list"></div>
               </div>
 
-              <!-- Trang chi tiết từ -->
+              <!-- Cột 3: Trang chi tiết từ -->
               <div id="dict-detail-panel" class="dict-panel is-hidden">
                 <div class="detail-bar">
                   <button type="button" id="btn-detail-back" class="zine-btn zine-btn--ghost zine-btn--sm">← Danh sách</button>
@@ -376,6 +408,41 @@
                   </div>
                 </div>
                 <article id="dict-detail-body" class="lex-detail"></article>
+              </div>
+
+              <!-- Cột 3 khi chưa chọn từ (chỉ hiện >= 1160px; phải đứng NGAY SAU #dict-detail-panel) -->
+              <div id="dict-detail-empty" class="dict-panel lex-overview">
+                <div class="lex-overview__head">
+                  <span class="mono-xs accent-text">TỔNG QUAN TỦ TỪ</span>
+                  <h2 class="sub-title">Lật một trang để xem chi tiết</h2>
+                  <p class="muted">Chọn một từ ở danh sách bên cạnh.</p>
+                </div>
+                <div class="lex-overview-grid">
+                  <div class="stat-pill">
+                    <strong id="stat-total-words" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Mục từ</span>
+                  </div>
+                  <div class="stat-pill">
+                    <strong id="stat-total-senses" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Lớp nghĩa</span>
+                  </div>
+                  <div class="stat-pill">
+                    <strong id="stat-due" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Đến hạn ôn</span>
+                  </div>
+                  <div class="stat-pill">
+                    <strong id="stat-weak" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Hay quên</span>
+                  </div>
+                  <div class="stat-pill">
+                    <strong id="stat-fading" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Mực phai</span>
+                  </div>
+                  <div class="stat-pill">
+                    <strong id="stat-dogear" class="stat-pill__num">0</strong>
+                    <span class="stat-pill__label">Gấp góc</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -569,6 +636,21 @@
             <button type="button" class="riso-dot" data-theme="rose" title="Hồng Riso"></button>
             <button type="button" class="riso-dot" data-theme="matcha" title="Matcha"></button>
           </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <strong>Hiệu ứng nền động</strong>
+            <p class="muted">Cánh hoa, mây, lá hoặc tuyết trôi nhẹ</p>
+          </div>
+          <select id="ambient-select" class="zine-input" aria-label="Chọn hiệu ứng nền động">
+            <option value="auto">Tự động 4 mùa</option>
+            <option value="sakura">Hoa đào</option>
+            <option value="clouds">Mây pastel</option>
+            <option value="autumn">Lá thu</option>
+            <option value="snow">Tuyết nhẹ</option>
+            <option value="off">Tắt</option>
+          </select>
         </div>
 
         <div class="setting-row">
