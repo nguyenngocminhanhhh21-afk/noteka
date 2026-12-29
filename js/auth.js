@@ -1,12 +1,12 @@
 // NOTEKA — Cổng Invite-only: Firebase Auth (Google) + Whitelist Firestore `whitelist/{email}`
-export const DEV_BYPASS_AUTH = true; // BẮT BUỘC đổi thành false khi deploy production (Vercel)
+export const DEV_BYPASS_AUTH =false; // BẮT BUỘC đổi thành false khi deploy production (Vercel)
 
 // Điền config từ Firebase Console → Project settings → Your apps → Web app.
 const FIREBASE_CONFIG = {
-  // apiKey: '',
-  // authDomain: '',
-  // projectId: '',
-  // appId: ''
+ apiKey: 'AIzaSyDIbCrDZDGgpIUYGe2JsXtETZm2n0CWYj4',
+  authDomain: 'noteka-world.firebaseapp.com',
+  projectId: 'noteka-world',
+  appId: '1:618918903411:web:893e8d3457a707f3df3406'
 };
 
 // Firestore Rules đi kèm (dán vào Console, document ID là email viết thường):
