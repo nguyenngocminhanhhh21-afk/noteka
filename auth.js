@@ -1,5 +1,5 @@
 // NOTEKA — Cổng Invite-only: Firebase Auth (Google) + Whitelist Firestore `whitelist/{email}`
-export const DEV_BYPASS_AUTH = true; // BẮT BUỘC đổi thành false khi deploy production (Vercel)
+export const DEV_BYPASS_AUTH = false; // BẮT BUỘC đổi thành false khi deploy production (Vercel)
 
 // Điền config từ Firebase Console → Project settings → Your apps → Web app.
 const FIREBASE_CONFIG = {
