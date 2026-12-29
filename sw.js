@@ -10,13 +10,7 @@ const APP_SHELL = [
   './icon-512.png?v=1',
   './apple-touch-icon.png',
   './favicon-32.png',
-  './js/auth.js',
-  './js/media.js',
-  './js/store.js',
-  './js/parser.js',
-  './js/lookup.js',
-  './js/feed.js',
-  './js/app.js'
+'./js/app.bundle.js'
 ];
 
 self.addEventListener('install', (event) => {
