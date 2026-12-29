@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#FEFDF9">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="NOTEKA">
+  <title>NOTEKA's World</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <section id="auth-gate" class="window-card" aria-labelledby="auth-title">
+    <h1 id="auth-title">NOTEKA's World</h1>
+    <p>Sổ từ vựng riêng, chỉ dành cho người được mời.</p>
+    <button type="button" id="btn-google-signin">Đăng nhập bằng Google</button>
+    <p id="auth-status" role="status" aria-live="polite">Đang kiểm tra phiên đăng nhập…</p>
+  </section>
+
+  <aside id="pwa-safari-banner" class="notice-bar" hidden>
+    <p>iPhone: bấm nút <strong>Chia sẻ</strong> → <strong>Thêm vào MH chính</strong> để giữ dữ liệu an toàn hơn.</p>
+    <button type="button" id="btn-pwa-dismiss" class="btn-dismiss" aria-label="Đóng nhắc nhở">✕</button>
+  </aside>
+
+  <div id="storage-warning" class="notice-bar is-warning" role="alert" hidden>
+    Trình duyệt đang không lưu được dữ liệu. Hãy sao lưu trước khi đóng trang.
+  </div>
+
+  <div id="app-shell" data-active-tab="feed" hidden>
+    <header id="top-bar" class="window-bar">
+      <div class="window-dots" aria-hidden="true">
+        <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+      </div>
+      <h1 class="window-title">NOTEKA's World</h1>
+      <dl class="top-stats">
+        <div class="top-stat"><dt>TODAY</dt><dd id="stat-today">0</dd></div>
+        <div class="top-stat"><dt>TOTAL</dt><dd id="stat-total">0</dd></div>
+        <div class="top-stat"><dt>Streak</dt><dd id="stat-streak">0</dd></div>
+        <div class="top-stat"><dt>Mực nạp</dt><dd id="stat-ink">0%</dd></div>
+      </dl>
+      <button type="button" id="btn-open-data" class="btn-window" aria-haspopup="dialog">Quăng File / Sao lưu</button>
+    </header>
+
+    <div class="shell-grid">
+      <aside id="col-left" class="shell-col">
+        <div id="miniroom-slot" class="window-card">
+          <p class="slot-placeholder">Phòng nhỏ sắp mở ở v0.2</p>
+        </div>
+
+        <section class="profile-card window-card" aria-label="Hồ sơ">
+          <p id="profile-name" class="profile-name">Bạn</p>
+          <p id="profile-handle" class="profile-handle"></p>
+          <p id="profile-status" class="profile-status">Hôm nay chưa ôn từ nào.</p>
+        </section>
+
+        <nav class="side-menu window-card" aria-label="Menu phụ">
+          <button type="button" class="side-link" data-nav="feed">Bảng tin</button>
+          <button type="button" class="side-link" data-nav="lookup">Tra từ</button>
+          <button type="button" class="side-link" data-nav="vault">Tủ Leitner và Sổ tem</button>
+          <button type="button" class="side-link" id="btn-signout">Đăng xuất</button>
+        </nav>
+
+        <section class="update-log window-card">
+          <h2 class="panel-title">Nhật ký</h2>
+          <ul id="update-log-list"></ul>
+        </section>
+      </aside>
+
+      <main id="col-center" class="shell-col">
+        <form id="search-form" class="search-bar" role="search">
+          <input type="search" id="search-input" placeholder="Tìm trong tủ…" aria-label="Tìm trong tủ" autocomplete="off">
+          <select id="lang-select" aria-label="Chọn kệ ngôn ngữ">
+            <option value="all">Tất cả kệ</option>
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+            <option value="ko">한국어</option>
+            <option value="jp">日本語</option>
+          </select>
+        </form>
+        <nav id="stories-bar" aria-label="Chủ đề"></nav>
+        <div id="feed-list"></div>
+        <section id="boss-slot" class="window-card" hidden>
+          <p class="slot-placeholder">Đấu trùm sẽ mở ở bản sau.</p>
+        </section>
+      </main>
+
+      <aside id="col-right" class="shell-col">
+        <section id="lookup-box" class="window-card">
+          <h2 class="panel-title">Tra từ mới</h2>
+          <form id="lookup-form" class="lookup-form">
+            <input type="text" id="lookup-query" placeholder="Nhập từ cần tra" aria-label="Từ cần tra" autocomplete="off" autocapitalize="off" required>
+            <select id="lookup-lang" aria-label="Ngôn ngữ của từ">
+              <option value="en">EN</option>
+              <option value="fr">FR</option>
+              <option value="ko">KO</option>
+              <option value="jp">JP</option>
+            </select>
+            <button type="submit" id="btn-lookup">Tra</button>
+          </form>
+          <p id="lookup-status" role="status" aria-live="polite"></p>
+          <form id="lookup-edit-form" class="lookup-form">
+            <label>Từ <input type="text" id="lookup-word" name="word" required></label>
+            <label>Phiên âm <input type="text" id="lookup-phonetic" name="phonetic"></label>
+            <label>Nghĩa tiếng Việt <textarea id="lookup-meaning" name="meaning" rows="2" required></textarea></label>
+            <label>Câu ví dụ <textarea id="lookup-example" name="example" rows="2"></textarea></label>
+            <label>Chủ đề <input type="text" id="lookup-topic" name="topic" placeholder="Chưa phân loại"></label>
+            <div class="form-actions">
+              <button type="button" id="btn-lookup-play">🔊 Nghe</button>
+              <button type="submit" id="btn-lookup-save">Nạp vào tủ</button>
+            </div>
+          </form>
+          <ul id="related-words" class="chip-list" aria-label="Từ liên quan"></ul>
+        </section>
+
+        <section id="leitner-stats" class="window-card">
+          <h2 class="panel-title">Tủ Leitner</h2>
+          <dl class="box-list">
+            <div class="box-item"><dt>Ngăn 1 · 1 ngày</dt><dd data-box-count="1">0</dd></div>
+            <div class="box-item"><dt>Ngăn 2 · 3 ngày</dt><dd data-box-count="2">0</dd></div>
+            <div class="box-item"><dt>Ngăn 3 · 7 ngày</dt><dd data-box-count="3">0</dd></div>
+            <div class="box-item"><dt>Ngăn 4 · 14 ngày</dt><dd data-box-count="4">0</dd></div>
+          </dl>
+        </section>
+
+        <section class="stamp-book window-card">
+          <h2 class="panel-title">Sổ tem</h2>
+          <div id="stamp-book-grid"></div>
+        </section>
+      </aside>
+    </div>
+
+    <nav id="mobile-bottom-nav" aria-label="Điều hướng chính">
+      <button type="button" data-tab="feed" aria-current="page">Bảng tin</button>
+      <button type="button" data-tab="lookup">Tra từ</button>
+      <button type="button" data-tab="vault">Tủ từ</button>
+      <button type="button" data-tab="boss">Đấu trùm</button>
+      <button type="button" data-tab="me">Tôi</button>
+    </nav>
+  </div>
+
+  <dialog id="data-modal" class="window-card" aria-labelledby="data-title">
+    <form method="dialog" class="modal-head">
+      <h2 id="data-title" class="panel-title">Quăng File / Sao lưu</h2>
+      <button type="submit" class="btn-dismiss" aria-label="Đóng">✕</button>
+    </form>
+
+    <section class="modal-section">
+      <h3>Quăng File</h3>
+      <button type="button" id="btn-copy-ai-prompt">Chép câu lệnh cho AI</button>
+      <label>Tên nguồn <input type="text" id="import-source-name" placeholder="VD: Bài 3 — Kinh tế"></label>
+      <label>Chọn file <input type="file" id="import-file" accept=".json,.txt,.csv,.md"></label>
+      <label>Hoặc dán nội dung <textarea id="import-text" rows="5" spellcheck="false"></textarea></label>
+      <button type="button" id="btn-analyze-import">Soi trùng</button>
+      <div id="import-review"></div>
+      <button type="button" id="btn-commit-import" hidden>Nạp các từ đã chọn</button>
+    </section>
+
+    <section class="modal-section">
+      <h3>Sao lưu và khôi phục</h3>
+      <button type="button" id="btn-export-backup">Tải bản sao lưu đầy đủ</button>
+      <label>Khôi phục từ file <input type="file" id="restore-file" accept=".json,application/json"></label>
+      <p class="modal-hint">Khôi phục sẽ thay toàn bộ tủ hiện tại.</p>
+    </section>
+
+    <p id="data-status" role="status" aria-live="polite"></p>
+  </dialog>
+
+  <div id="undo-toast" role="status" aria-live="polite" hidden></div>
+
+  <noscript>NOTEKA cần bật JavaScript để chạy.</noscript>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
