@@ -1,0 +1,583 @@
+// NOTEKA — Điểm khởi động: nối Auth, Media, Store, Lookup, Feed với index.html. Không dùng innerHTML.
+import { initAuth, signInWithGoogle, signOutUser } from './auth.js';
+// Namespace import: nếu media.js không export initMedia thì module vẫn nạp được.
+import * as media from './media.js';
+import {
+  initStore, getState, getStorageStatus, getLanguages, addCard,
+  AI_IMPORT_PROMPT, SAMPLE_IMPORT_JSON, analyzeImportPayload, commitImport,
+  exportFullBackup, importFullBackup
+} from './store.js';
+import { lookupWord, fetchRelatedWords, peekAudioUrl } from './lookup.js';
+import { renderFeed, renderStories, renderStampGrid } from './feed.js';
+import { parseSmartInput } from './parser.js';
+
+const PWA_KEY = 'noteka_pwa_banner_dismissed';
+const OFFLINE_MESSAGE = 'Không có kết nối mạng. Hãy kiểm tra mạng rồi thử lại.';
+const AUTH_MESSAGES = {
+  'not-whitelisted': 'Email này chưa có trong danh sách mời.',
+  'email-not-verified': 'Email Google chưa được xác minh. Hãy xác minh rồi đăng nhập lại.',
+  'config-missing': 'Chưa cấu hình Firebase (FIREBASE_CONFIG trong js/auth.js).',
+  'network-error': OFFLINE_MESSAGE,
+  'auth/network-request-failed': OFFLINE_MESSAGE,
+  unavailable: OFFLINE_MESSAGE,
+  'permission-denied': 'Không có quyền đọc danh sách mời. Hãy báo người quản trị.',
+  'auth/popup-blocked': 'Trình duyệt đã chặn cửa sổ đăng nhập. Hãy cho phép popup rồi thử lại.',
+  'auth/popup-closed-by-user': 'Bạn đã đóng cửa sổ đăng nhập trước khi hoàn tất.',
+  'auth/cancelled-popup-request': 'Yêu cầu đăng nhập trước đã bị hủy. Hãy bấm lại.',
+  'auth/unauthorized-domain': 'Tên miền này chưa được cho phép trong Firebase Authentication.'
+};
+
+const view = { user: null, topic: 'all', statsQueued: false };
+let lookupSeq = 0;
+let lookupAudio = null;   // { word, lang, url } của lần tra gần nhất
+let pendingImport = null; // { lang, items } đang chờ xác nhận
+let searchTimer = 0;
+
+// ---------- Tiện ích ----------
+const $ = (id) => document.getElementById(id);
+const setText = (id, text) => { $(id).textContent = text; };
+const sameWord = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function el(tag, className = '', text = '') {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+// ---------- Vẽ giao diện & chỉ số ----------
+function drawFeed() {
+  if (!view.user) return;
+  renderFeed($('feed-list'), {
+    topic: view.topic, lang: $('lang-select').value, search: $('search-input').value
+  });
+}
+
+function drawStories() {
+  if (!view.user) return;
+  renderStories($('stories-bar'), view.topic, (topic) => {
+    view.topic = topic;
+    drawFeed();
+  });
+}
+
+function refreshStats() {
+  if (!view.user) return;
+  const { today, streak, profile, cards, activityLog } = getState();
+  const reviewed = Number(today.reviewedCount) || 0;
+  const goal = Number(profile.dailyGoal) || 15;
+
+  setText('stat-today', reviewed);
+  setText('stat-total', cards.length);
+  setText('stat-streak', streak.current);
+  setText('stat-ink', `${Math.min(100, Math.round((reviewed / goal) * 100))}%`);
+  setText('profile-name', profile.displayName || view.user.email || 'Bạn');
+  setText('profile-handle', profile.handle ? `@${profile.handle.replace(/^@/, '')}` : '');
+  setText('profile-status', reviewed
+    ? `Hôm nay đã ôn ${reviewed}/${goal} từ.`
+    : `Hôm nay chưa ôn từ nào (mục tiêu ${goal}).`);
+
+  const lang = $('lang-select').value;
+  const counts = [0, 0, 0, 0];
+  cards.forEach((card) => {
+    if (lang === 'all' || card.lang === lang) counts[card.box - 1] += 1;
+  });
+  document.querySelectorAll('#leitner-stats [data-box-count]').forEach((node) => {
+    node.textContent = counts[Number(node.dataset.boxCount) - 1] ?? 0;
+  });
+
+  const rows = activityLog.slice(0, 15).map(({ ts, text }) => {
+    const time = new Date(ts).toLocaleString('vi-VN', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
+    return el('li', '', `${time} · ${text}`);
+  });
+  $('update-log-list').replaceChildren(...(rows.length ? rows : [el('li', '', 'Chưa có hoạt động.')]));
+  $('storage-warning').hidden = getStorageStatus().persistent;
+}
+
+function queueStats() {
+  if (view.statsQueued) return;
+  view.statsQueued = true;
+  queueMicrotask(() => {
+    view.statsQueued = false;
+    refreshStats();
+  });
+}
+
+function renderAll() {
+  drawStories();
+  drawFeed();
+  renderStampGrid($('stamp-book-grid')).catch((error) => console.warn('[app] Sổ tem:', error));
+  refreshStats();
+}
+
+function fillLanguageSelects() {
+  const languages = getLanguages();
+  const filter = $('lang-select');
+  const lookup = $('lookup-lang');
+  const has = (code) => languages.some((l) => l.code === code);
+  const keepFilter = filter.value;
+  const keepLookup = lookup.value;
+  filter.replaceChildren(new Option('Tất cả kệ', 'all'),
+    ...languages.map((l) => new Option(l.name || l.code.toUpperCase(), l.code)));
+  lookup.replaceChildren(...languages.map((l) => new Option(l.label || l.code.toUpperCase(), l.code)));
+  filter.value = has(keepFilter) ? keepFilter : 'all';
+  lookup.value = [keepLookup, getState().library.settings.activeLang, languages[0].code].find(has);
+}
+
+// ---------- Điều hướng ----------
+function setTab(tab) {
+  $('app-shell').dataset.activeTab = tab;
+  document.querySelectorAll('.side-link[data-nav], #mobile-bottom-nav button[data-tab]').forEach((btn) => {
+    if ((btn.dataset.nav || btn.dataset.tab) === tab) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+  const boss = tab === 'boss';
+  $('boss-slot').hidden = !boss;
+  ['search-form', 'stories-bar', 'feed-list'].forEach((id) => { $(id).hidden = boss; });
+}
+
+// ---------- Auth ----------
+function showGate(message) {
+  $('app-shell').hidden = true;
+  $('auth-gate').hidden = false;
+  setText('auth-status', message);
+}
+
+function authMessage(code, email) {
+  if (code) return AUTH_MESSAGES[code] || `Đăng nhập chưa thành công (${code}). Hãy thử lại.`;
+  if (navigator.onLine === false) return OFFLINE_MESSAGE;
+  if (email) return `Chưa mở được tủ cho ${email}: chưa được mời, email chưa xác minh hoặc chưa kiểm tra được danh sách.`;
+  return 'Đăng nhập bằng Google để tiếp tục.';
+}
+
+// Xóa dấu vết của phiên trước (form, modal, toast)
+function resetUI() {
+  clearTimeout(searchTimer);
+  view.topic = 'all';
+  lookupSeq += 1;
+  lookupAudio = null;
+  ['search-form', 'lookup-form', 'lookup-edit-form'].forEach((id) => $(id).reset());
+  $('lookup-lang').value = '';
+  setText('lookup-status', '');
+  $('related-words').replaceChildren();
+  clearImport();
+  setText('data-status', '');
+  closeModal();
+  $('undo-toast').hidden = true;
+  $('undo-toast').replaceChildren();
+}
+
+function onAuthReady({ detail: user }) {
+  if (user?.allowed !== true) {
+    view.user = null;
+    resetUI();
+    showGate(authMessage(user?.error, user?.email));
+    return;
+  }
+  try {
+    view.user = user;
+    initStore(user.uid);
+    resetUI();
+    fillLanguageSelects();
+    $('auth-gate').hidden = true;
+    $('app-shell').hidden = false;
+    setTab('feed');
+    renderAll();
+  } catch (error) {
+    console.warn('[app] Không mở được tủ:', error);
+    view.user = null;
+    showGate('Không mở được tủ từ. Hãy tải lại trang.');
+  }
+}
+
+async function handleSignIn() {
+  const button = $('btn-google-signin');
+  button.disabled = true;
+  setText('auth-status', 'Đang đăng nhập…');
+  try {
+    const result = await signInWithGoogle(); // không có await nào trước lời gọi này
+    if (!result.allowed) showGate(authMessage(result.error, result.email));
+  } catch (error) {
+    console.warn('[app] Đăng nhập lỗi:', error);
+    showGate(authMessage(error?.code || 'unknown'));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleSignOut() {
+  const button = $('btn-google-signin');
+  button.disabled = true;
+  view.user = null;
+  resetUI();
+  showGate('Đang đăng xuất…');
+  try {
+    await signOutUser();
+    setText('auth-status', 'Đã đăng xuất.');
+  } catch (error) {
+    console.warn('[app] Đăng xuất lỗi:', error);
+    setText('auth-status', 'Đã thoát phiên trên máy.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---------- Banner iPhone ----------
+function setupPwaBanner() {
+  const ua = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA|FBAN|FBAV|Instagram|Zalo|Line\//.test(ua);
+  const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  let dismissed = false;
+  try { dismissed = !!localStorage.getItem(PWA_KEY); } catch { /* storage bị chặn */ }
+  $('pwa-safari-banner').hidden = !isIOS || !isSafari || standalone || dismissed;
+  $('btn-pwa-dismiss').addEventListener('click', () => {
+    $('pwa-safari-banner').hidden = true;
+    try { localStorage.setItem(PWA_KEY, '1'); } catch { /* bỏ qua */ }
+  });
+}
+
+// ---------- Tra từ ----------
+function audioFor(word, lang) {
+  const hit = lookupAudio && lookupAudio.lang === lang && sameWord(lookupAudio.word, word);
+  return (hit && lookupAudio.url) || peekAudioUrl(word, lang);
+}
+
+function speak(word, lang) {
+  if (!window.speechSynthesis) return setText('lookup-status', 'Trình duyệt này chưa hỗ trợ đọc từ.');
+  const utterance = new SpeechSynthesisUtterance(word);
+  utterance.lang = getLanguages().find((l) => l.code === lang)?.speech || 'en-US';
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
+}
+
+function playLookup() {
+  const word = $('lookup-word').value.trim() || $('lookup-query').value.trim();
+  const lang = $('lookup-lang').value;
+  if (!word) return;
+  const url = audioFor(word, lang);
+  if (url) new Audio(url).play().catch(() => speak(word, lang));
+  else speak(word, lang);
+}
+
+async function showRelated(word, lang, seq) {
+  const words = await fetchRelatedWords([word], 8, lang);
+  if (seq !== lookupSeq) return;
+  $('related-words').replaceChildren(...words.map((related) => {
+    const chip = el('button', 'chip', related);
+    chip.type = 'button';
+    chip.addEventListener('click', () => {
+      // Từ lấy trong tủ có thể thuộc kệ khác
+      const owned = getState().cards.filter((c) => c.word === related);
+      $('lookup-lang').value = !owned.length || owned.some((c) => c.lang === lang) ? lang : owned[0].lang;
+      $('lookup-query').value = related;
+      void runLookup();
+    });
+    const item = el('li');
+    item.append(chip);
+    return item;
+  }));
+}
+
+async function runLookup(event) {
+  event?.preventDefault();
+  const word = $('lookup-query').value.trim();
+  const lang = $('lookup-lang').value;
+  if (!view.user || !word) return;
+  const seq = ++lookupSeq; // bỏ kết quả cũ về trễ
+  lookupAudio = null;
+  const topic = $('lookup-topic').value;
+  $('lookup-edit-form').reset();
+  $('lookup-topic').value = topic;
+  $('lookup-word').value = word;
+  $('related-words').replaceChildren();
+  setText('lookup-status', 'Đang tra…');
+  showRelated(word, lang, seq).catch((error) => console.warn('[app] Từ liên quan:', error));
+
+  const result = await lookupWord(word, lang);
+  if (seq !== lookupSeq) return;
+  lookupAudio = { word: result.word, lang, url: result.audioUrl };
+  ['phonetic', 'meaning', 'example'].forEach((key) => {
+    $(`lookup-${key}`).value ||= result[key] || ''; // không đè chữ đang gõ
+  });
+  if (result.offline) {
+    setText('lookup-status', result.meaning
+      ? 'Tra chưa đầy đủ, bạn kiểm tra và bổ sung nhé.'
+      : 'Chưa tra được (mạng hoặc dịch vụ lỗi). Bạn tự nhập nghĩa nhé.');
+  } else {
+    setText('lookup-status', result.meaning
+      ? 'Kiểm tra lại rồi bấm "Nạp vào tủ".'
+      : 'Chưa tìm được nghĩa, bạn tự nhập nhé.');
+  }
+}
+
+function saveLookup(event) {
+  event.preventDefault();
+  if (!view.user) return;
+  const value = (key) => $(`lookup-${key}`).value.trim();
+  const word = value('word');
+  const lang = $('lookup-lang').value;
+  const result = addCard({
+    word, lang,
+    phonetic: value('phonetic'),
+    meaning: value('meaning'),
+    example: value('example'),
+    topic: value('topic'),
+    ext: { audioUrl: audioFor(word, lang) || '' }
+  });
+  if (result.duplicate) return setText('lookup-status', `"${word}" đã có trong tủ (${lang.toUpperCase()}).`);
+  if (!result.ok) return setText('lookup-status', 'Cần nhập cả từ và nghĩa.');
+  lookupSeq += 1;
+  lookupAudio = null;
+  $('lookup-edit-form').reset();
+  $('lookup-query').value = '';
+  $('related-words').replaceChildren();
+  setText('lookup-status', getStorageStatus().persistent
+    ? `Đã nạp "${word}" vào tủ.`
+    : `Đã thêm "${word}" nhưng chưa lưu được xuống máy.`);
+}
+
+// ---------- Modal ----------
+function openModal() {
+  const modal = $('data-modal');
+  if (modal.open) return;
+  setText('data-status', '');
+  if (typeof modal.showModal === 'function') modal.showModal();
+  else modal.open = true;
+}
+
+function closeModal() {
+  const modal = $('data-modal');
+  if (!modal.open) return;
+  if (typeof modal.close === 'function') modal.close();
+  else modal.open = false;
+}
+
+async function copyPrompt() {
+  try {
+    await navigator.clipboard.writeText(AI_IMPORT_PROMPT);
+    setText('data-status', 'Đã chép câu lệnh cho AI.');
+  } catch {
+    const box = el('textarea');
+    box.value = AI_IMPORT_PROMPT;
+    $('data-modal').append(box);
+    box.select();
+    const copied = document.execCommand('copy');
+    box.remove();
+    setText('data-status', copied ? 'Đã chép câu lệnh cho AI.' : 'Trình duyệt không cho chép tự động.');
+  }
+}
+
+// ---------- Quăng File ----------
+function clearReview() {
+  pendingImport = null;
+  $('import-review').replaceChildren();
+  $('btn-commit-import').hidden = true;
+}
+
+function clearImport() {
+  ['import-text', 'import-file', 'import-source-name', 'restore-file'].forEach((id) => { $(id).value = ''; });
+  clearReview();
+}
+
+async function loadImportFile() {
+  const file = $('import-file').files?.[0];
+  if (!file) return;
+  try {
+    $('import-text').value = await file.text();
+  } catch {
+    return setText('data-status', 'Không đọc được file.');
+  }
+  clearReview();
+  $('import-source-name').value ||= file.name.replace(/\.[^.]+$/, '');
+  setText('data-status', `Đã đọc ${file.name}. Bấm "Soi trùng".`);
+}
+
+async function parseImport(text) {
+  const { items, warnings } = parseSmartInput(text);
+  if (items?.length) return items;
+  const reason = warnings?.slice(0, 2).map((w) => w.reason).filter(Boolean).join(' · ');
+  throw new Error(reason || 'Không tìm thấy mục từ hợp lệ nào.');
+}
+
+function buildReviewRow(item) {
+  const row = el('label', `import-row is-${item.status}`);
+  const check = el('input');
+  check.type = 'checkbox';
+  const valid = !!(item.term && item.meaning);
+  item.checked = valid && item.checked;
+  check.checked = item.checked;
+  check.disabled = !valid;
+  check.addEventListener('change', () => { item.checked = check.checked; });
+  const text = el('span');
+  text.append(el('strong', '', item.term || '(thiếu từ)'), ` — ${item.meaning || '(thiếu nghĩa)'}`,
+    el('small', '', ` · ${item.note}`));
+  row.append(check, text);
+  return row;
+}
+
+async function analyzeImport() {
+  if (!view.user) return;
+  clearReview();
+  const box = $('import-text');
+  if (!box.value.trim()) {
+    if (!window.confirm('Chưa có nội dung. Điền dữ liệu mẫu để thử?')) {
+      return setText('data-status', 'Hãy chọn file hoặc dán mảng JSON từ AI.');
+    }
+    box.value = JSON.stringify(SAMPLE_IMPORT_JSON, null, 2);
+  }
+  const selected = $('lang-select').value;
+  const lang = selected === 'all' ? getState().library.settings.activeLang : selected;
+  try {
+    const items = (await parseImport(box.value.trim())).filter((i) => i && typeof i === 'object');
+    if (!items.length) throw new Error('Không tìm thấy mục từ nào.');
+    pendingImport = { lang, items: analyzeImportPayload(items, lang) };
+    $('import-review').replaceChildren(...pendingImport.items.map(buildReviewRow));
+    $('btn-commit-import').hidden = false;
+    setText('data-status', `Đã soi ${items.length} mục cho kệ ${lang.toUpperCase()}.`);
+  } catch (error) {
+    setText('data-status', `Chưa đọc được nội dung: ${error.message}`);
+  }
+}
+
+function commitPendingImport() {
+  if (!view.user || !pendingImport) return;
+  if (!pendingImport.items.some((i) => i.checked)) return setText('data-status', 'Bạn chưa chọn từ nào.');
+  try {
+    const result = commitImport({
+      sourceName: $('import-source-name').value,
+      lang: pendingImport.lang,
+      reviewedItems: pendingImport.items
+    });
+    clearImport();
+    fillLanguageSelects();
+    const warning = getStorageStatus().persistent ? '' : ' Chưa lưu được xuống máy, hãy sao lưu ngay.';
+    setText('data-status', `Đã nạp "${result.sourceName}": ${result.addedNew} từ mới, `
+      + `${result.mergedPoly} nghĩa mới, ${result.taggedDup} mục trùng được gắn nguồn.${warning}`);
+  } catch (error) {
+    setText('data-status', `Không nạp được: ${error.message}`);
+  }
+}
+
+// ---------- Sao lưu / khôi phục ----------
+async function exportBackup() {
+  if (!view.user) return;
+  const button = $('btn-export-backup');
+  button.disabled = true;
+  setText('data-status', 'Đang gom dữ liệu…');
+  try {
+    const url = URL.createObjectURL(new Blob([await exportFullBackup()], { type: 'application/json' }));
+    const link = el('a');
+    link.href = url;
+    link.download = `noteka-backup-${new Date().toLocaleDateString('sv-SE')}.json`; // ngày địa phương
+    $('data-modal').append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setText('data-status', `Đã tạo ${link.download}.`);
+  } catch (error) {
+    setText('data-status', `Không sao lưu được: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function restoreBackup() {
+  const input = $('restore-file');
+  const file = input.files?.[0];
+  if (!file || !view.user) return;
+  if (!window.confirm(`Khôi phục từ "${file.name}" sẽ thay toàn bộ tủ hiện tại. Tiếp tục?`)) {
+    input.value = '';
+    return;
+  }
+  input.disabled = true;
+  setText('data-status', 'Đang khôi phục…');
+  try {
+    const { cardsCount, imagesCount } = await importFullBackup(await file.text());
+    setText('data-status', `Đã khôi phục ${cardsCount} thẻ và ${imagesCount} ảnh.`);
+  } catch (error) {
+    setText('data-status', `Khôi phục lỗi, hãy kiểm tra lại tủ: ${error.message}`);
+  } finally {
+    input.value = '';
+    input.disabled = false;
+    // Thẻ có thể đã được thay dù phần ảnh lỗi → luôn vẽ lại
+    if (view.user) {
+      view.topic = 'all';
+      $('search-input').value = '';
+      clearReview();
+      fillLanguageSelects();
+      renderAll();
+    }
+  }
+}
+
+// ---------- Khởi động ----------
+function bindUI() {
+  const on = (id, type, handler) => $(id).addEventListener(type, handler);
+
+  window.addEventListener('auth:ready', onAuthReady);
+  window.addEventListener('card:reviewed', queueStats);
+  window.addEventListener('card:updated', queueStats);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) queueStats(); });
+
+  on('btn-google-signin', 'click', handleSignIn);
+  on('btn-signout', 'click', handleSignOut);
+  document.querySelectorAll('.side-link[data-nav], #mobile-bottom-nav button[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setTab(btn.dataset.nav || btn.dataset.tab));
+  });
+
+  on('lang-select', 'change', () => {
+    view.topic = 'all';
+    drawStories();
+    drawFeed();
+    refreshStats();
+  });
+  on('search-form', 'submit', (event) => {
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    drawFeed();
+  });
+  on('search-input', 'input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(drawFeed, 180);
+  });
+
+  on('lookup-form', 'submit', runLookup);
+  on('lookup-edit-form', 'submit', saveLookup);
+  on('btn-lookup-play', 'click', playLookup);
+
+  on('btn-open-data', 'click', openModal);
+  on('btn-copy-ai-prompt', 'click', copyPrompt);
+  on('import-file', 'change', loadImportFile);
+  on('import-text', 'input', clearReview);
+  on('btn-analyze-import', 'click', analyzeImport);
+  on('btn-commit-import', 'click', commitPendingImport);
+  on('btn-export-backup', 'click', exportBackup);
+  on('restore-file', 'change', restoreBackup);
+}
+
+async function boot() {
+  const signIn = $('btn-google-signin');
+  signIn.disabled = true; // chờ Auth sẵn sàng để popup không bị chặn
+  bindUI();
+  setupPwaBanner();
+  navigator.serviceWorker?.register('./sw.js').catch(() => {});
+  try {
+    // Không để IndexedDB treo làm kẹt cả app
+    await Promise.race([media.initMedia?.(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+  } catch (error) {
+    console.warn('[app] initMedia lỗi:', error);
+  }
+  try {
+    await initAuth();
+  } catch (error) {
+    console.warn('[app] initAuth lỗi:', error);
+    showGate('Không khởi động được. Hãy tải lại trang.');
+  } finally {
+    signIn.disabled = false;
+  }
+}
+
+void boot();
