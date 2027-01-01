@@ -1,13 +1,13 @@
-// NOTEKA — Điểm khởi động: nối Auth, Media, Store, Lookup, Feed với index.html. Không dùng innerHTML.
+// NOTEKA v1.5 — Điểm khởi động: nối Auth, Media, Store, Lookup, Feed với index.html. Không dùng innerHTML.
 import { initAuth, signInWithGoogle, signOutUser } from './auth.js';
-// Namespace import: nếu media.js không export initMedia thì module vẫn nạp được.
 import * as media from './media.js';
 import {
-  initStore, getState, getStorageStatus, getLanguages, addCard,
+  initStore, getState, getStorageStatus, getLanguages, getDailyProgress,
+  addCard, addQuickCard, commitPendingUndo, updateSettings,
   AI_IMPORT_PROMPT, SAMPLE_IMPORT_JSON, analyzeImportPayload, commitImport,
-  exportFullBackup, importFullBackup
+  exportFullBackup, importFullBackup, previewFullBackup
 } from './store.js';
-import { lookupWord, fetchRelatedWords, peekAudioUrl } from './lookup.js';
+import { lookupWord, fetchRelatedWords, peekAudioUrl, playWordAudio } from './lookup.js';
 import { renderFeed, renderStories, renderStampGrid } from './feed.js';
 import { parseSmartInput } from './parser.js';
 
@@ -21,7 +21,9 @@ const AUTH_MESSAGES = {
   'auth/network-request-failed': OFFLINE_MESSAGE,
   unavailable: OFFLINE_MESSAGE,
   'permission-denied': 'Không có quyền đọc danh sách mời. Hãy báo người quản trị.',
+  'popup-blocked': 'Trình duyệt đã chặn cửa sổ đăng nhập. Hãy cho phép popup rồi thử lại.',
   'auth/popup-blocked': 'Trình duyệt đã chặn cửa sổ đăng nhập. Hãy cho phép popup rồi thử lại.',
+  'popup-closed': 'Bạn đã đóng cửa sổ đăng nhập trước khi hoàn tất.',
   'auth/popup-closed-by-user': 'Bạn đã đóng cửa sổ đăng nhập trước khi hoàn tất.',
   'auth/cancelled-popup-request': 'Yêu cầu đăng nhập trước đã bị hủy. Hãy bấm lại.',
   'auth/unauthorized-domain': 'Tên miền này chưa được cho phép trong Firebase Authentication.'
@@ -29,18 +31,18 @@ const AUTH_MESSAGES = {
 
 const view = { user: null, topic: 'all', statsQueued: false };
 let lookupSeq = 0;
-let lookupAudio = null;   // { word, lang, url } của lần tra gần nhất
-let pendingImport = null; // { lang, items } đang chờ xác nhận
+let lookupAudio = null;
+let pendingImport = null;
 let searchTimer = 0;
 
 // ---------- Tiện ích ----------
 const $ = (id) => document.getElementById(id);
-const setText = (id, text) => { $(id).textContent = text; };
+const setText = (id, text) => { const n = $(id); if (n) n.textContent = text; };
 const sameWord = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
-  node.className = className;
+  if (className) node.className = className;
   node.textContent = text;
   return node;
 }
@@ -63,24 +65,26 @@ function drawStories() {
 
 function refreshStats() {
   if (!view.user) return;
-  const { today, streak, profile, cards, activityLog } = getState();
-  const reviewed = Number(today.reviewedCount) || 0;
-  const goal = Number(profile.dailyGoal) || 15;
+  const { profile, cards, activityLog } = getState();
+  const active = cards.filter((c) => !c.deletedAt);
+  const progress = getDailyProgress();
+  const goal = progress.target || 12;
 
-  setText('stat-today', reviewed);
-  setText('stat-total', cards.length);
-  setText('stat-streak', streak.current);
-  setText('stat-ink', `${Math.min(100, Math.round((reviewed / goal) * 100))}%`);
+  setText('stat-today', `${progress.count}/${goal}`);
+  setText('stat-total', active.length);
+  setText('stat-streak', progress.streak);
+  setText('stat-ink', `${progress.coins} Xu`);
+
   setText('profile-name', profile.displayName || view.user.email || 'Bạn');
   setText('profile-handle', profile.handle ? `@${profile.handle.replace(/^@/, '')}` : '');
-  setText('profile-status', reviewed
-    ? `Hôm nay đã ôn ${reviewed}/${goal} từ.`
-    : `Hôm nay chưa ôn từ nào (mục tiêu ${goal}).`);
+  setText('profile-status', progress.count
+    ? `Hôm nay đã ôn ${progress.count}/${goal} từ · ${progress.coins} Xu.`
+    : `Hôm nay chưa ôn từ nào (mục tiêu ${goal} từ).`);
 
   const lang = $('lang-select').value;
   const counts = [0, 0, 0, 0];
-  cards.forEach((card) => {
-    if (lang === 'all' || card.lang === lang) counts[card.box - 1] += 1;
+  active.forEach((card) => {
+    if (lang === 'all' || card.lang === lang) counts[(card.box || 1) - 1] += 1;
   });
   document.querySelectorAll('#leitner-stats [data-box-count]').forEach((node) => {
     node.textContent = counts[Number(node.dataset.boxCount) - 1] ?? 0;
@@ -117,17 +121,31 @@ function fillLanguageSelects() {
   const filter = $('lang-select');
   const lookup = $('lookup-lang');
   const has = (code) => languages.some((l) => l.code === code);
-  const keepFilter = filter.value;
+  const savedFilter = getState().library.settings.feedLang || 'all';
+  const keepFilter = filter.value || savedFilter;
   const keepLookup = lookup.value;
-  filter.replaceChildren(new Option('Tất cả kệ', 'all'),
-    ...languages.map((l) => new Option(l.name || l.code.toUpperCase(), l.code)));
-  lookup.replaceChildren(...languages.map((l) => new Option(l.label || l.code.toUpperCase(), l.code)));
-  filter.value = has(keepFilter) ? keepFilter : 'all';
+
+  filter.replaceChildren(
+    new Option('Tất cả kệ', 'all'),
+    ...languages.map((l) => new Option(`${l.emoji || '🏷️'} ${l.name || l.code.toUpperCase()}`, l.code))
+  );
+  lookup.replaceChildren(
+    ...languages.map((l) => new Option(l.label || l.code.toUpperCase(), l.code))
+  );
+  filter.value = (keepFilter === 'all' || has(keepFilter)) ? keepFilter : 'all';
   lookup.value = [keepLookup, getState().library.settings.activeLang, languages[0].code].find(has);
 }
 
 // ---------- Điều hướng ----------
 function setTab(tab) {
+  // Đổi tab -> chốt ngay Undo đang chờ và ẩn toast
+  commitPendingUndo();
+  const toast = $('undo-toast');
+  if (toast) {
+    toast.hidden = true;
+    toast.replaceChildren();
+  }
+
   $('app-shell').dataset.activeTab = tab;
   document.querySelectorAll('.side-link[data-nav], #mobile-bottom-nav button[data-tab]').forEach((btn) => {
     if ((btn.dataset.nav || btn.dataset.tab) === tab) btn.setAttribute('aria-current', 'page');
@@ -136,6 +154,10 @@ function setTab(tab) {
   const boss = tab === 'boss';
   $('boss-slot').hidden = !boss;
   ['search-form', 'stories-bar', 'feed-list'].forEach((id) => { $(id).hidden = boss; });
+
+  if (tab === 'lookup') {
+    setTimeout(() => $('lookup-query')?.focus(), 60);
+  }
 }
 
 // ---------- Auth ----------
@@ -152,7 +174,6 @@ function authMessage(code, email) {
   return 'Đăng nhập bằng Google để tiếp tục.';
 }
 
-// Xóa dấu vết của phiên trước (form, modal, toast)
 function resetUI() {
   clearTimeout(searchTimer);
   view.topic = 'all';
@@ -178,7 +199,8 @@ function onAuthReady({ detail: user }) {
   }
   try {
     view.user = user;
-    initStore(user.uid);
+    // Cho phép tài khoản mới tinh hiện màn Cold Start chọn 1 trong 3 Starter Pack
+    initStore(user.uid, { seedIfEmpty: false });
     resetUI();
     fillLanguageSelects();
     $('auth-gate').hidden = true;
@@ -197,7 +219,7 @@ async function handleSignIn() {
   button.disabled = true;
   setText('auth-status', 'Đang đăng nhập…');
   try {
-    const result = await signInWithGoogle(); // không có await nào trước lời gọi này
+    const result = await signInWithGoogle();
     if (!result.allowed) showGate(authMessage(result.error, result.email));
   } catch (error) {
     console.warn('[app] Đăng nhập lỗi:', error);
@@ -231,7 +253,7 @@ function setupPwaBanner() {
   const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA|FBAN|FBAV|Instagram|Zalo|Line\//.test(ua);
   const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
   let dismissed = false;
-  try { dismissed = !!localStorage.getItem(PWA_KEY); } catch { /* storage bị chặn */ }
+  try { dismissed = !!localStorage.getItem(PWA_KEY); } catch { /* bỏ qua */ }
   $('pwa-safari-banner').hidden = !isIOS || !isSafari || standalone || dismissed;
   $('btn-pwa-dismiss').addEventListener('click', () => {
     $('pwa-safari-banner').hidden = true;
@@ -239,27 +261,18 @@ function setupPwaBanner() {
   });
 }
 
-// ---------- Tra từ ----------
+// ---------- Tra từ & Quick Inbox ----------
 function audioFor(word, lang) {
   const hit = lookupAudio && lookupAudio.lang === lang && sameWord(lookupAudio.word, word);
   return (hit && lookupAudio.url) || peekAudioUrl(word, lang);
-}
-
-function speak(word, lang) {
-  if (!window.speechSynthesis) return setText('lookup-status', 'Trình duyệt này chưa hỗ trợ đọc từ.');
-  const utterance = new SpeechSynthesisUtterance(word);
-  utterance.lang = getLanguages().find((l) => l.code === lang)?.speech || 'en-US';
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(utterance);
 }
 
 function playLookup() {
   const word = $('lookup-word').value.trim() || $('lookup-query').value.trim();
   const lang = $('lookup-lang').value;
   if (!word) return;
-  const url = audioFor(word, lang);
-  if (url) new Audio(url).play().catch(() => speak(word, lang));
-  else speak(word, lang);
+  const ok = playWordAudio(word, lang);
+  if (!ok) setText('lookup-status', 'Thiết bị chưa hỗ trợ giọng đọc cho ngôn ngữ này.');
 }
 
 async function showRelated(word, lang, seq) {
@@ -269,8 +282,7 @@ async function showRelated(word, lang, seq) {
     const chip = el('button', 'chip', related);
     chip.type = 'button';
     chip.addEventListener('click', () => {
-      // Từ lấy trong tủ có thể thuộc kệ khác
-      const owned = getState().cards.filter((c) => c.word === related);
+      const owned = getState().cards.filter((c) => !c.deletedAt && c.word === related);
       $('lookup-lang').value = !owned.length || owned.some((c) => c.lang === lang) ? lang : owned[0].lang;
       $('lookup-query').value = related;
       void runLookup();
@@ -286,7 +298,7 @@ async function runLookup(event) {
   const word = $('lookup-query').value.trim();
   const lang = $('lookup-lang').value;
   if (!view.user || !word) return;
-  const seq = ++lookupSeq; // bỏ kết quả cũ về trễ
+  const seq = ++lookupSeq;
   lookupAudio = null;
   const topic = $('lookup-topic').value;
   $('lookup-edit-form').reset();
@@ -300,16 +312,19 @@ async function runLookup(event) {
   if (seq !== lookupSeq) return;
   lookupAudio = { word: result.word, lang, url: result.audioUrl };
   ['phonetic', 'meaning', 'example'].forEach((key) => {
-    $(`lookup-${key}`).value ||= result[key] || ''; // không đè chữ đang gõ
+    $(`lookup-${key}`).value ||= result[key] || '';
   });
-  if (result.offline) {
+
+  if (result.reason === 'lookup-disabled') {
+    setText('lookup-status', 'Kệ này dùng chế độ tự nhập nghĩa (hoặc bấm ⚡ Bắn nhanh để điền sau).');
+  } else if (result.offline || result.manualRequired) {
     setText('lookup-status', result.meaning
       ? 'Tra chưa đầy đủ, bạn kiểm tra và bổ sung nhé.'
-      : 'Chưa tra được (mạng hoặc dịch vụ lỗi). Bạn tự nhập nghĩa nhé.');
+      : 'Chưa tra được tự động (mất mạng hoặc quá 4 giây). Bạn tự nhập nghĩa hoặc bấm ⚡ Bắn nhanh nhé.');
   } else {
     setText('lookup-status', result.meaning
       ? 'Kiểm tra lại rồi bấm "Nạp vào tủ".'
-      : 'Chưa tìm được nghĩa, bạn tự nhập nhé.');
+      : 'Chưa tìm được nghĩa, bạn tự nhập hoặc bấm ⚡ Bắn nhanh nhé.');
   }
 }
 
@@ -318,29 +333,72 @@ function saveLookup(event) {
   if (!view.user) return;
   const value = (key) => $(`lookup-${key}`).value.trim();
   const word = value('word');
+  const meaning = value('meaning');
   const lang = $('lookup-lang').value;
-  const result = addCard({
-    word, lang,
-    phonetic: value('phonetic'),
-    meaning: value('meaning'),
-    example: value('example'),
-    topic: value('topic'),
-    ext: { audioUrl: audioFor(word, lang) || '' }
-  });
+
+  const result = meaning
+    ? addCard({
+        word, lang,
+        phonetic: value('phonetic'),
+        meaning,
+        example: value('example'),
+        topic: value('topic'),
+        ext: { audioUrl: audioFor(word, lang) || '' }
+      })
+    : addQuickCard({
+        word, lang,
+        phonetic: value('phonetic'),
+        topic: value('topic')
+      });
+
   if (result.duplicate) return setText('lookup-status', `"${word}" đã có trong tủ (${lang.toUpperCase()}).`);
-  if (!result.ok) return setText('lookup-status', 'Cần nhập cả từ và nghĩa.');
+  if (!result.ok) return setText('lookup-status', 'Cần nhập ít nhất Từ gốc.');
+
   lookupSeq += 1;
   lookupAudio = null;
   $('lookup-edit-form').reset();
   $('lookup-query').value = '';
   $('related-words').replaceChildren();
-  setText('lookup-status', getStorageStatus().persistent
+  setText('lookup-status', meaning
     ? `Đã nạp "${word}" vào tủ.`
-    : `Đã thêm "${word}" nhưng chưa lưu được xuống máy.`);
+    : `⚡ Đã bắn nhanh "${word}" vào mục Chưa điền nghĩa.`);
+}
+
+function injectQuickInboxButton() {
+  const form = $('lookup-edit-form');
+  const actions = form?.querySelector('.form-actions');
+  const meaningField = $('lookup-meaning');
+  if (meaningField) meaningField.required = false; // cho phép bắn nhanh không cần nghĩa
+  if (!actions || $('btn-quick-inbox')) return;
+
+  const quickBtn = el('button', 'btn-quick-inbox', '⚡ Bắn nhanh');
+  quickBtn.id = 'btn-quick-inbox';
+  quickBtn.type = 'button';
+  quickBtn.title = 'Lưu chỉ Từ gốc vào mục Chưa điền nghĩa để tối điền sau';
+  quickBtn.addEventListener('click', () => {
+    if (!view.user) return;
+    const word = $('lookup-word').value.trim() || $('lookup-query').value.trim();
+    if (!word) return setText('lookup-status', 'Nhập Từ gốc trước khi bấm Bắn nhanh.');
+    const lang = $('lookup-lang').value;
+    const res = addQuickCard({
+      word,
+      lang,
+      phonetic: $('lookup-phonetic').value.trim(),
+      topic: $('lookup-topic').value.trim()
+    });
+    if (res.duplicate) return setText('lookup-status', `"${word}" đã có trong tủ (${lang.toUpperCase()}).`);
+    if (!res.ok) return setText('lookup-status', 'Không lưu được từ này.');
+    $('lookup-edit-form').reset();
+    $('lookup-query').value = '';
+    $('related-words').replaceChildren();
+    setText('lookup-status', `⚡ Đã bắn nhanh "${word}" — tối rảnh điền nghĩa sau nhé.`);
+  });
+  actions.append(quickBtn);
 }
 
 // ---------- Modal ----------
 function openModal() {
+  commitPendingUndo();
   const modal = $('data-modal');
   if (modal.open) return;
   setText('data-status', '');
@@ -412,8 +470,11 @@ function buildReviewRow(item) {
   check.disabled = !valid;
   check.addEventListener('change', () => { item.checked = check.checked; });
   const text = el('span');
-  text.append(el('strong', '', item.term || '(thiếu từ)'), ` — ${item.meaning || '(thiếu nghĩa)'}`,
-    el('small', '', ` · ${item.note}`));
+  text.append(
+    el('strong', '', item.term || '(thiếu từ)'),
+    ` — ${item.meaning || '(thiếu nghĩa)'}`,
+    el('small', '', ` · ${item.note}`)
+  );
   row.append(check, text);
   return row;
 }
@@ -461,7 +522,7 @@ function commitPendingImport() {
   }
 }
 
-// ---------- Sao lưu / khôi phục ----------
+// ---------- Sao lưu / Khôi phục có xem trước (Gộp hoặc Thay thế) ----------
 async function exportBackup() {
   if (!view.user) return;
   const button = $('btn-export-backup');
@@ -471,7 +532,7 @@ async function exportBackup() {
     const url = URL.createObjectURL(new Blob([await exportFullBackup()], { type: 'application/json' }));
     const link = el('a');
     link.href = url;
-    link.download = `noteka-backup-${new Date().toLocaleDateString('sv-SE')}.json`; // ngày địa phương
+    link.download = `noteka-backup-${new Date().toLocaleDateString('sv-SE')}.json`;
     $('data-modal').append(link);
     link.click();
     link.remove();
@@ -488,21 +549,35 @@ async function restoreBackup() {
   const input = $('restore-file');
   const file = input.files?.[0];
   if (!file || !view.user) return;
-  if (!window.confirm(`Khôi phục từ "${file.name}" sẽ thay toàn bộ tủ hiện tại. Tiếp tục?`)) {
-    input.value = '';
-    return;
-  }
+
   input.disabled = true;
-  setText('data-status', 'Đang khôi phục…');
+  setText('data-status', 'Đang kiểm tra file sao lưu…');
   try {
-    const { cardsCount, imagesCount } = await importFullBackup(await file.text());
-    setText('data-status', `Đã khôi phục ${cardsCount} thẻ và ${imagesCount} ảnh.`);
+    const raw = await file.text();
+    const info = previewFullBackup(raw);
+    const summary = `File "${file.name}" chứa: ${info.cardsCount} từ, ${info.coins} Xu, ${info.imagesCount} ảnh.`;
+    const wantMerge = window.confirm(
+      `${summary}\n\nBấm OK để GỘP thêm vào tủ hiện tại.\nBấm Cancel để xem tùy chọn THAY THẾ toàn bộ.`
+    );
+    let mode = null;
+    if (wantMerge) {
+      mode = 'merge';
+    } else if (window.confirm(`${summary}\n\nXác nhận THAY THẾ toàn bộ tủ hiện tại bằng file này?`)) {
+      mode = 'replace';
+    }
+    if (!mode) {
+      setText('data-status', 'Đã hủy khôi phục.');
+      return;
+    }
+
+    setText('data-status', mode === 'merge' ? 'Đang gộp dữ liệu…' : 'Đang khôi phục toàn bộ…');
+    const { cardsCount, imagesCount } = await importFullBackup(raw, { mode });
+    setText('data-status', `Xong (${mode === 'merge' ? 'Gộp' : 'Thay thế'}): tủ hiện có ${cardsCount} thẻ và ${imagesCount} ảnh đã nạp.`);
   } catch (error) {
-    setText('data-status', `Khôi phục lỗi, hãy kiểm tra lại tủ: ${error.message}`);
+    setText('data-status', `Khôi phục bị từ chối (dữ liệu cũ vẫn nguyên vẹn): ${error.message}`);
   } finally {
     input.value = '';
     input.disabled = false;
-    // Thẻ có thể đã được thay dù phần ảnh lỗi → luôn vẽ lại
     if (view.user) {
       view.topic = 'all';
       $('search-input').value = '';
@@ -515,11 +590,16 @@ async function restoreBackup() {
 
 // ---------- Khởi động ----------
 function bindUI() {
-  const on = (id, type, handler) => $(id).addEventListener(type, handler);
+  const on = (id, type, handler) => $(id)?.addEventListener(type, handler);
 
   window.addEventListener('auth:ready', onAuthReady);
   window.addEventListener('card:reviewed', queueStats);
   window.addEventListener('card:updated', queueStats);
+  window.addEventListener('noteka:state-changed', queueStats);
+  window.addEventListener('noteka:navigate', (e) => {
+    const tab = e.detail?.tab;
+    if (tab) setTab(tab);
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) queueStats(); });
 
   on('btn-google-signin', 'click', handleSignIn);
@@ -530,6 +610,7 @@ function bindUI() {
 
   on('lang-select', 'change', () => {
     view.topic = 'all';
+    if (view.user) updateSettings({ feedLang: $('lang-select').value });
     drawStories();
     drawFeed();
     refreshStats();
@@ -547,6 +628,7 @@ function bindUI() {
   on('lookup-form', 'submit', runLookup);
   on('lookup-edit-form', 'submit', saveLookup);
   on('btn-lookup-play', 'click', playLookup);
+  injectQuickInboxButton();
 
   on('btn-open-data', 'click', openModal);
   on('btn-copy-ai-prompt', 'click', copyPrompt);
@@ -556,16 +638,19 @@ function bindUI() {
   on('btn-commit-import', 'click', commitPendingImport);
   on('btn-export-backup', 'click', exportBackup);
   on('restore-file', 'change', restoreBackup);
+
+  // Chạm nền mờ của data-modal để đóng Bottom Sheet
+  $('data-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('data-modal')) closeModal();
+  });
 }
 
 async function boot() {
   const signIn = $('btn-google-signin');
-  signIn.disabled = true; // chờ Auth sẵn sàng để popup không bị chặn
+  signIn.disabled = true;
   bindUI();
   setupPwaBanner();
-  navigator.serviceWorker?.register('./sw.js').catch(() => {});
   try {
-    // Không để IndexedDB treo làm kẹt cả app
     await Promise.race([media.initMedia?.(), new Promise((resolve) => setTimeout(resolve, 3000))]);
   } catch (error) {
     console.warn('[app] initMedia lỗi:', error);
