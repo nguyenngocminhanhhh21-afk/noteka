@@ -194,7 +194,8 @@ function shuffle(arr, rng = Math.random) {
 export function buildFeed(words, today, { size = DAILY_TARGET_CAP, langId = null, rng = Math.random } = {}) {
   const active = words.filter((w) => {
     if (!w || w.deletedAt) return false;
-    if (langId && langId !== 'all' && w.langId !== langId) return false;
+    const cardLang = w.lang ?? w.langId;
+    if (langId && langId !== 'all' && cardLang !== langId) return false;
     return true;
   });
 
@@ -208,13 +209,14 @@ export function buildFeed(words, today, { size = DAILY_TARGET_CAP, langId = null
   const reviewedToday = [];
 
   for (const w of active) {
+    const lvl = Number(w.level ?? w.box) || 0;
     if (w.lastReviewedDate === today) {
       reviewedToday.push(w);
     } else if (w.lastReviewedDate && w.dueDate && w.dueDate <= today) {
       due.push(w);
     } else if (!w.lastReviewedDate) {
       brandNew.push(w);
-    } else if ((Number(w.level) || 0) >= 4) {
+    } else if (lvl >= 4) {
       known.push(w);
     } else {
       learning.push(w);
