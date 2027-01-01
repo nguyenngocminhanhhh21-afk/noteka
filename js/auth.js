@@ -1,12 +1,12 @@
 // NOTEKA — Cổng Invite-only: Firebase Auth (Google) + Whitelist Firestore `whitelist/{email}`
-export const DEV_BYPASS_AUTH =false; // BẮT BUỘC đổi thành false khi deploy production (Vercel)
+export const DEV_BYPASS_AUTH = false; // Giữ false khi deploy lên GitHub Pages / Vercel
 
-// Điền config từ Firebase Console → Project settings → Your apps → Web app.
+// DÁN LẠI 4 DÒNG CONFIG THẬT CỦA BỒ VÀO ĐÂY:
 const FIREBASE_CONFIG = {
- apiKey: 'AIzaSyDIbCrDZDGgpIUYGe2JsXtETZm2n0CWYj4',
-  authDomain: 'noteka-world.firebaseapp.com',
-  projectId: 'noteka-world',
-  appId: '1:618918903411:web:893e8d3457a707f3df3406'
+  apiKey: '',
+  authDomain: '',
+  projectId: '',
+  appId: ''
 };
 
 // Firestore Rules đi kèm (dán vào Console, document ID là email viết thường):
@@ -64,7 +64,13 @@ function isNetworkError(error) {
     || /dynamically imported module|module script failed|failed to fetch/i.test(error?.message || '');
 }
 
-const errorCode = (error) => error?.code || (isNetworkError(error) ? 'network-error' : 'unknown');
+const errorCode = (error) => {
+  if (error?.code === 'auth/popup-blocked') return 'popup-blocked';
+  if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
+    return 'popup-closed';
+  }
+  return error?.code || (isNetworkError(error) ? 'network-error' : 'unknown');
+};
 
 // Import động: chế độ DEV hoặc mất mạng không làm hỏng việc nạp module.
 function loadFirebase() {
@@ -124,52 +130,6 @@ export async function initAuth() {
   try {
     const fb = await loadFirebase();
     if (storage('getItem', SIGNOUT_KEY)) {
-      await fb.authMod.signOut(fb.auth); // lần đăng xuất trước chưa tới được Firebase
-      storage('removeItem', SIGNOUT_KEY);
-    }
-    const fbUser = await new Promise((resolve, reject) => {
-      const stop = fb.authMod.onAuthStateChanged(fb.auth, (user) => {
-        queueMicrotask(() => stop());
-        resolve(user);
-      }, reject);
-    });
-    if (fbUser) {
-      const { error, ...checked } = await toAppUser(fbUser, fb);
-      user = checked;
-    } else if (navigator.onLine === false) {
-      user = readTicket() || { ...GUEST };
-    } else {
-      clearTicket(); // online mà không còn phiên đăng nhập
-      user = { ...GUEST };
-    }
-  } catch (error) {
-    console.warn('[auth] Khởi tạo thất bại:', error);
-    user = (isNetworkError(error) && readTicket()) || { ...GUEST };
-  }
-  currentUser = user.uid ? user : null;
-  return announce(user);
-}
-
-// Gọi trực tiếp trong handler click (#btn-google-signin) để popup không bị chặn.
-export async function signInWithGoogle() {
- // Thay hàm errorCode, initAuth và signInWithGoogle trong js/auth.js
-const errorCode = (error) => {
-  if (error?.code === 'auth/popup-blocked') return 'popup-blocked';
-  if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
-    return 'popup-closed';
-  }
-  return error?.code || (isNetworkError(error) ? 'network-error' : 'unknown');
-};
-
-export async function initAuth() {
-  if (DEV_BYPASS_AUTH) {
-    currentUser = { ...DEV_USER };
-    return announce(currentUser);
-  }
-  let user;
-  try {
-    const fb = await loadFirebase();
-    if (storage('getItem', SIGNOUT_KEY)) {
       await fb.authMod.signOut(fb.auth);
       storage('removeItem', SIGNOUT_KEY);
     }
@@ -180,7 +140,6 @@ export async function initAuth() {
       }, reject);
     });
     if (fbUser) {
-      // Giữ lại mã lỗi (VD: not-whitelisted) để UI màn hình khóa hiển thị đúng lý do
       user = await toAppUser(fbUser, fb);
     } else if (navigator.onLine === false) {
       user = readTicket() || { ...GUEST };
@@ -216,4 +175,22 @@ export async function signInWithGoogle() {
     announce(fallback);
     return fallback;
   }
+}
+
+export async function signOutUser() {
+  currentUser = null;
+  clearTicket();
+  if (DEV_BYPASS_AUTH) return;
+  storage('setItem', SIGNOUT_KEY, '1');
+  try {
+    const fb = await loadFirebase();
+    await fb.authMod.signOut(fb.auth);
+    storage('removeItem', SIGNOUT_KEY);
+  } catch (error) {
+    console.warn('[auth] Đăng xuất thất bại:', error);
+  }
+}
+
+export function getCurrentUser() {
+  return currentUser ? { ...currentUser } : null;
 }
