@@ -1,21 +1,51 @@
 // ==========================================================================
-// NOTEKA — Store v2 (schemaVersion 2 · Leitner · Migration · Backup)
-// Phần cuối file giữ nguyên tên export v1 (word/sense) chạy trên mảng cards v2.
+// NOTEKA — Store v2.5 (schemaVersion 2 · 04:00 Reset · SRS · Economy · Backup)
+// Giữ nguyên 100% export v1/v2 cũ để tương thích ngược tuyệt đối.
 // ==========================================================================
 import { getCurrentUser, DEV_BYPASS_AUTH } from './auth.js';
 import { exportAllImagesBase64, importAllImagesBase64, deleteImage } from './media.js';
+import {
+  dayKey,
+  addDays,
+  nextStreak,
+  isCrit,
+  isNightOwlHour,
+  computeDailyTarget,
+  buildFeed,
+  claimSessionBonus,
+  statusOf,
+  DAILY_TARGET_CAP,
+  DAILY_REWARD_WORD_CAP,
+  BASE_REVIEW_COINS,
+  CRIT_REVIEW_COINS,
+  SRS_INTERVALS
+} from './logic.js';
 
 const V1_KEY = 'noteka_zine_v1';
 const V1_SNAPSHOT_KEY = 'noteka_v1_backup_snapshot';
 const V1_OWNER_KEY = 'noteka_v1_migrated_to';
+const THEME_LOCAL_KEY = 'noteka_theme';
 const v2Key = (uid) => `noteka_v2_${uid}`;
 
 const DAY_MS = 86400000;
-const INTERVAL_DAYS = [1, 3, 7, 14]; // Box 1..4
+const SOFT_DELETE_TTL_MS = 7 * DAY_MS;
+const MAX_BACKUP_BYTES = 15 * 1024 * 1024;
+const SAFE_IMAGE_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=\s]+$/;
 const LOG_LIMIT = 30;
 const DEFAULT_TOPIC = 'Chưa phân loại';
+const QUICK_INBOX_TOPIC = 'Chưa điền nghĩa';
 const DEFAULT_POS = 'Từ vựng';
 const COMMON_SUBTOPIC = 'Chung';
+
+export const THEMES = Object.freeze([
+  { id: 'y2k-pastel', label: 'Y2K Pastel', themeColor: '#FFF1F6', locked: false },
+  { id: 'matcha-pixel', label: 'Matcha Pixel', themeColor: '#F6F1E3', locked: false },
+  { id: 'midnight-ink', label: 'Midnight Ink', themeColor: '#12131C', locked: false },
+  { id: 'pocket-paper', label: 'Pocket Paper', themeColor: '#E9E7DA', locked: false },
+  { id: 'arcade-secret', label: 'Arcade Secret', themeColor: '#0B0B10', locked: true }
+]);
+
+const VALID_THEME_IDS = new Set(THEMES.map((t) => t.id));
 
 export const AI_IMPORT_PROMPT = `Hãy đọc tài liệu từ vựng tôi gửi bên dưới và trích xuất thành một mảng JSON chuẩn (chỉ trả về JSON, không giải thích thêm) theo cấu trúc sau:
 [
@@ -74,42 +104,88 @@ export const SAMPLE_IMPORT_JSON = [
 ];
 
 const DEFAULT_LANGUAGES = [
-  { code: 'en', label: 'EN', name: 'English', speech: 'en-US', schema: 'standard' },
-  { code: 'fr', label: 'FR', name: 'Français', speech: 'fr-FR', schema: 'gendered' },
-  { code: 'ko', label: 'KO', name: '한국어', speech: 'ko-KR', schema: 'cjk' },
-  { code: 'jp', label: 'JP', name: '日本語', speech: 'ja-JP', schema: 'cjk' }
+  { code: 'en', label: 'EN', name: 'English', emoji: '🇬🇧', speech: 'en-US', schema: 'standard', enableLookup: true },
+  { code: 'jp', label: 'JP', name: '日本語', emoji: '🇯🇵', speech: 'ja-JP', schema: 'cjk', enableLookup: true },
+  { code: 'fr', label: 'FR', name: 'Français', emoji: '🇫🇷', speech: 'fr-FR', schema: 'gendered', enableLookup: true },
+  { code: 'ko', label: 'KO', name: '한국어', emoji: '🇰🇷', speech: 'ko-KR', schema: 'cjk', enableLookup: true },
+  { code: 'general', label: 'CHUNG', name: 'Chung', emoji: '🗂️', speech: '', schema: 'standard', enableLookup: false, isSystem: true }
 ];
 
-// [lang, word, phonetic, meaning, example, topic]
-const STARTER_CARDS = [
-  ['en', 'apple', '/ˈæp.əl/', 'Quả táo', 'I eat an apple every morning.', 'Ẩm thực'],
-  ['en', 'water', '/ˈwɔː.tər/', 'Nước', 'Please drink more water.', 'Ẩm thực'],
-  ['en', 'family', '/ˈfæm.əl.i/', 'Gia đình', 'My family has dinner together.', 'Gia đình'],
-  ['en', 'friend', '/frend/', 'Bạn bè', 'She is my best friend.', 'Quan hệ'],
-  ['en', 'house', '/haʊs/', 'Ngôi nhà', 'Their house has a small garden.', 'Đời sống'],
-  ['en', 'book', '/bʊk/', 'Quyển sách', 'I borrowed a book from the library.', 'Học tập'],
-  ['en', 'school', '/skuːl/', 'Trường học', 'The school is near the station.', 'Học tập'],
-  ['en', 'morning', '/ˈmɔː.nɪŋ/', 'Buổi sáng', 'I run in the morning.', 'Thời gian'],
-  ['en', 'work', '/wɜːk/', 'Làm việc, công việc', 'I work from home on Fridays.', 'Đời sống'],
-  ['en', 'happy', '/ˈhæp.i/', 'Vui vẻ, hạnh phúc', 'The good news made him happy.', 'Cảm xúc'],
-  ['jp', '水', 'みず · mizu', 'Nước', '毎朝水を飲みます。', 'Ẩm thực'],
-  ['jp', '食べる', 'たべる · taberu', 'Ăn', '朝ご飯を食べます。', 'Ẩm thực'],
-  ['jp', '飲む', 'のむ · nomu', 'Uống', 'お茶を飲みます。', 'Ẩm thực'],
-  ['jp', '行く', 'いく · iku', 'Đi', '明日、学校へ行きます。', 'Đời sống'],
-  ['jp', '見る', 'みる · miru', 'Xem, nhìn', '週末に映画を見ます。', 'Đời sống'],
-  ['jp', '本', 'ほん · hon', 'Sách', 'これは日本語の本です。', 'Học tập'],
-  ['jp', '学校', 'がっこう · gakkō', 'Trường học', '学校は駅の近くです。', 'Học tập'],
-  ['jp', '先生', 'せんせい · sensei', 'Thầy giáo, cô giáo', '先生は親切です。', 'Học tập'],
-  ['jp', '友達', 'ともだち · tomodachi', 'Bạn bè', '友達と公園で遊びます。', 'Quan hệ'],
-  ['jp', '今日', 'きょう · kyō', 'Hôm nay', '今日はいい天気です。', 'Thời gian']
-];
+// 3 Bộ mồi Cold Start (12 từ/bộ, gắn isSample: true để xóa gọn bất cứ lúc nào)
+// [lang, word, phonetic, meaning, example, topic, note]
+export const STARTER_PACKS = Object.freeze({
+  ielts: {
+    id: 'ielts',
+    label: 'IELTS Cốt lõi',
+    emoji: '📘',
+    lang: 'en',
+    cards: [
+      ['en', 'resilient', '/rɪˈzɪl.jənt/', 'Kiên cường, mau phục hồi', 'She stayed resilient under exam pressure.', 'IELTS', '"re-sili" = bật lại như silicon'],
+      ['en', 'ubiquitous', '/juːˈbɪk.wɪ.təs/', 'Có mặt khắp nơi', 'Smartphones have become ubiquitous in daily life.', 'IELTS', ''],
+      ['en', 'mitigate', '/ˈmɪt.ɪ.ɡeɪt/', 'Giảm nhẹ, làm dịu bớt', 'Trees help mitigate urban heat.', 'IELTS', ''],
+      ['en', 'pragmatic', '/præɡˈmæt.ɪk/', 'Thực tế, thực dụng', 'We need a pragmatic solution before Friday.', 'IELTS', ''],
+      ['en', 'alleviate', '/əˈliː.vi.eɪt/', 'Làm giảm bớt (đau, khó khăn)', 'Short breaks can alleviate mental fatigue.', 'IELTS', ''],
+      ['en', 'viable', '/ˈvaɪ.ə.bəl/', 'Khả thi, có thể thực hiện', 'Solar power is now a viable alternative.', 'IELTS', ''],
+      ['en', 'detrimental', '/ˌdet.rɪˈmen.təl/', 'Có hại, gây bất lợi', 'Lack of sleep is detrimental to memory.', 'IELTS', ''],
+      ['en', 'foster', '/ˈfɒs.tər/', 'Nuôi dưỡng, thúc đẩy', 'Good habits foster long-term growth.', 'IELTS', ''],
+      ['en', 'inevitable', '/ɪnˈev.ɪ.tə.bəl/', 'Không thể tránh khỏi', 'Some mistakes are inevitable when learning.', 'IELTS', ''],
+      ['en', 'scrutinize', '/ˈskruː.tɪ.naɪz/', 'Xem xét thật kỹ lưỡng', 'Reviewers scrutinize every detail of the plan.', 'IELTS', ''],
+      ['en', 'substantiate', '/səbˈstæn.ʃi.eɪt/', 'Chứng minh bằng dẫn chứng', 'Always substantiate your essay claims.', 'IELTS', ''],
+      ['en', 'catalyst', '/ˈkæt.əl.ɪst/', 'Chất xúc tác, động lực thúc đẩy', 'Curiosity is a powerful catalyst for study.', 'IELTS', '']
+    ]
+  },
+  jp_n5: {
+    id: 'jp_n5',
+    label: 'Tiếng Nhật N5',
+    emoji: '🌸',
+    lang: 'jp',
+    cards: [
+      ['jp', '勉強する', 'べんきょうする · benkyō suru', 'Học tập', '毎日日本語を勉強します。', 'N5', ''],
+      ['jp', '食べる', 'たべる · taberu', 'Ăn', '朝ご飯を食べます。', 'N5', ''],
+      ['jp', '飲む', 'のむ · nomu', 'Uống', '抹茶ラテを飲みます。', 'N5', ''],
+      ['jp', '行く', 'いく · iku', 'Đi', '明日、大学へ行きます。', 'N5', ''],
+      ['jp', '見る', 'みる · miru', 'Xem, nhìn', '週末にアニメを見ます。', 'N5', ''],
+      ['jp', '聞く', 'きく · kiku', 'Nghe, hỏi', '音楽を聞きながら歩きます。', 'N5', ''],
+      ['jp', '書く', 'かく · kaku', 'Viết', 'ノートに新しい言葉を書きます。', 'N5', ''],
+      ['jp', '読む', 'よむ · yomu', 'Đọc', '寝る前に小説を読みます。', 'N5', ''],
+      ['jp', '友達', 'ともだち · tomodachi', 'Bạn bè', '友達とカフェで話します。', 'N5', ''],
+      ['jp', '先生', 'せんせい · sensei', 'Thầy cô giáo', '先生はとても親切です。', 'N5', ''],
+      ['jp', '今日', 'きょう · kyō', 'Hôm nay', '今日はいい天気ですね。', 'N5', ''],
+      ['jp', '時間', 'じかん · jikan', 'Thời gian', '少し時間がありますか。', 'N5', '']
+    ]
+  },
+  slang: {
+    id: 'slang',
+    label: 'Slang & Đời sống',
+    emoji: '⚡',
+    lang: 'en',
+    cards: [
+      ['en', 'lowkey', '/ˌləʊˈkiː/', 'Hơi hơi, kín đáo, thật lòng thì', 'I lowkey want iced matcha right now.', 'Slang', ''],
+      ['en', 'no cap', '/nəʊ kæp/', 'Thật không đùa, nói nghiêm túc', 'That plot twist was wild, no cap.', 'Slang', ''],
+      ['en', 'vibe check', '/vaɪb tʃek/', 'Bắt sóng năng lượng / dò thái độ', 'Quick vibe check before the group meeting.', 'Slang', ''],
+      ['en', 'burnout', '/ˈbɜːn.aʊt/', 'Kiệt sức tinh thần do làm quá tải', 'Take a break before burnout hits.', 'Slang', ''],
+      ['en', 'ghost', '/ɡəʊst/', 'Bỗng dưng biến mất không rep tin nhắn', 'Do not ghost the study group chat.', 'Slang', ''],
+      ['en', 'binge-watch', '/ˈbɪndʒ.wɒtʃ/', 'Cày phim liên tục nhiều tập', 'We binge-watched the whole season overnight.', 'Slang', ''],
+      ['en', 'legit', '/ləˈdʒɪt/', 'Xịn thật, chuẩn chỉnh, đáng tin', 'This shortcut is legit a lifesaver.', 'Slang', ''],
+      ['en', 'plot twist', '/ˈplɒt twɪst/', 'Cú bẻ lái bất ngờ trong cốt truyện', 'Nobody saw that final plot twist coming.', 'Slang', ''],
+      ['en', 'procrastinate', '/prəˈkræs.tɪ.neɪt/', 'Trì hoãn, nước đến chân mới nhảy', 'I always procrastinate on boring slides.', 'Slang', ''],
+      ['en', 'flex', '/fleks/', 'Khoe nhẹ thành tích', 'Sharing a 7-day streak is a healthy flex.', 'Slang', ''],
+      ['en', 'hang in there', '/hæŋ ɪn ðeər/', 'Cố lên, ráng trụ nha', 'Finals are almost over — hang in there!', 'Slang', ''],
+      ['en', 'wing it', '/wɪŋ ɪt/', 'Ứng biến tới đâu hay tới đó', 'No script left, I will just wing it.', 'Slang', '']
+    ]
+  }
+});
 
 let state = null;
 let persist = true;
 let storageIssue = null;
-let lastUndo = null; // snapshot 1 bước, chỉ nằm trong RAM
+let lastUndo = null; // snapshot 1 bước trong RAM, tự chốt khi đổi tab/mở shop
 
 // ---------- Tiện ích ----------
+export function getStudyDayKey(ts = Date.now()) {
+  return dayKey(new Date(ts));
+}
+
 function cleanText(value) {
   return String(value ?? '').trim().normalize('NFC');
 }
@@ -140,21 +216,25 @@ function createId(prefix) {
 }
 
 const clampBox = (box) => Math.min(4, Math.max(1, Math.trunc(Number(box)) || 1));
+const clampLevel = (lvl) => Math.min(4, Math.max(0, Math.trunc(Number(lvl)) || 0));
 const wordIdOf = (card) => card.id.split('::')[0];
 const senseIdOf = (card) => card.id.split('::')[1] ?? card.id;
 const isV1 = (data) => !!data && Array.isArray(data.languages) && Array.isArray(data.words);
+const isValidDateKey = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
-// Ngày theo giờ địa phương (v1 dùng UTC nên ở VN ngày mới bắt đầu lúc 07:00)
+// Mốc đến hạn theo ngày học = 04:00 sáng giờ địa phương của ngày đó
+function dayKeyToDueTs(key) {
+  if (!isValidDateKey(key)) return Date.now();
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d, 4, 0, 0, 0).getTime();
+}
+
 function dateKey(ts = Date.now()) {
-  const d = new Date(ts);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return dayKey(new Date(ts));
 }
 
 function yesterdayKey() {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return dateKey(d.getTime());
+  return addDays(dateKey(), -1);
 }
 
 function readKey(key) {
@@ -179,23 +259,110 @@ function emit(name, detail) {
   window.dispatchEvent(new CustomEvent(name, { detail }));
 }
 
+function normalizeThemeId(theme) {
+  if (VALID_THEME_IDS.has(theme)) return theme;
+  return 'y2k-pastel';
+}
+
+function syncThemeCache(theme) {
+  writeKey(THEME_LOCAL_KEY, normalizeThemeId(theme));
+}
+
+function normalizeLanguageMeta(raw) {
+  const code = compareKey(raw?.code || 'general').replace(/[^a-z0-9_-]/g, '').slice(0, 12) || 'general';
+  const preset = DEFAULT_LANGUAGES.find((l) => l.code === code);
+  const label = cleanText(raw?.label || preset?.label || code.toUpperCase()).slice(0, 20);
+  const name = cleanText(raw?.name || preset?.name || label).slice(0, 20);
+  return {
+    code,
+    label: label || code.toUpperCase(),
+    name: name || label || code.toUpperCase(),
+    emoji: cleanText(raw?.emoji || preset?.emoji || '🏷️').slice(0, 6),
+    speech: raw?.speech !== undefined ? cleanText(raw.speech) : (preset?.speech ?? ''),
+    schema: raw?.schema || preset?.schema || 'standard',
+    enableLookup: raw?.enableLookup !== undefined ? !!raw.enableLookup : (preset ? preset.enableLookup : false),
+    isSystem: !!(raw?.isSystem || preset?.isSystem)
+  };
+}
+
 // ---------- Dựng card & state ----------
 function buildCard(raw = {}) {
   const now = Date.now();
+  const hasReviewed = !!raw.lastReviewedDate;
+  const inferredLevel = Number.isFinite(raw.level)
+    ? clampLevel(raw.level)
+    : (hasReviewed ? clampBox(raw.box) : 0);
+  const box = Math.max(1, inferredLevel || clampBox(raw.box));
+
+  let dueDate = isValidDateKey(raw.dueDate) ? raw.dueDate : null;
+  if (!dueDate && hasReviewed && Number.isFinite(raw.dueAt) && raw.dueAt > 0) {
+    dueDate = dateKey(raw.dueAt);
+  }
+  const dueAt = dueDate ? dayKeyToDueTs(dueDate) : (Number.isFinite(raw.dueAt) ? raw.dueAt : now);
+
+  const personalNote = String(raw.personalNote ?? '');
+  let notes = Array.isArray(raw.notes)
+    ? raw.notes
+        .filter((n) => n && cleanText(n.text))
+        .map((n) => ({ id: n.id || createId('n'), text: cleanText(n.text), pinned: !!n.pinned }))
+    : [];
+  if (!notes.length && cleanText(personalNote)) {
+    notes = [{ id: createId('n'), text: cleanText(personalNote), pinned: false }];
+  }
+
   const card = {
-    id: '', word: '', phonetic: '', meaning: '', example: '', lang: 'en', topic: DEFAULT_TOPIC,
-    box: 1, dueAt: now, wrongCount: 0, lastReviewedDate: null, createdAt: now, updatedAt: now,
-    stampImageId: null, personalNote: '', dogEared: false,
+    id: '',
+    word: '',
+    phonetic: '',
+    reading: null, // dành cho mảng [{ text, rt }] furigana tiếng Nhật
+    meaning: '',
+    example: '',
+    lang: 'en',
+    topic: DEFAULT_TOPIC,
+    level: inferredLevel,
+    box,
+    dueDate,
+    dueAt,
+    wrongCount: 0,
+    lastReviewedDate: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    isSample: false,
+    needsMeaning: false,
+    stampImageId: null,
+    personalNote,
+    notes,
+    dogEared: false,
     ...raw,
-    // ext: trường v1 không có trong Contract, giữ lại để không mất dữ liệu
     ext: {
-      pos: DEFAULT_POS, subtopic: '', extra: '', nuance: '', collocations: [], examples: [],
-      related: [], sourceIds: [], lastReviewedAt: null, ...(raw.ext || {})
+      pos: DEFAULT_POS,
+      subtopic: '',
+      extra: '',
+      nuance: '',
+      collocations: [],
+      examples: [],
+      related: [],
+      sourceIds: [],
+      lastReviewedAt: null,
+      ...(raw.ext || {})
     }
   };
+
   card.id ||= `${createId('w')}::${createId('s')}`;
-  card.box = clampBox(card.box);
-  for (const key of ['word', 'phonetic', 'meaning', 'example', 'personalNote']) card[key] = String(card[key] ?? '');
+  card.level = inferredLevel;
+  card.box = box;
+  card.dueDate = dueDate;
+  card.dueAt = dueAt;
+  card.deletedAt = raw.deletedAt ? Number(raw.deletedAt) : null;
+  card.isSample = !!raw.isSample;
+  card.notes = notes;
+  card.personalNote = personalNote || notes.map((n) => n.text).join('\n');
+  card.needsMeaning = raw.needsMeaning !== undefined ? !!raw.needsMeaning : !cleanText(card.meaning);
+
+  for (const key of ['word', 'phonetic', 'meaning', 'example', 'personalNote']) {
+    card[key] = String(card[key] ?? '');
+  }
   for (const key of ['collocations', 'examples', 'related', 'sourceIds']) {
     if (!Array.isArray(card.ext[key])) card.ext[key] = [];
   }
@@ -203,33 +370,77 @@ function buildCard(raw = {}) {
 }
 
 function createState(uid) {
+  const today = dateKey();
   return {
     schemaVersion: 2,
     uid,
-    profile: { displayName: '', handle: '', avatarImageId: null, dailyGoal: 15, languages: DEFAULT_LANGUAGES.map((l) => l.code) },
+    migratedAt: null,
+    profile: {
+      displayName: '',
+      handle: '',
+      avatarImageId: null,
+      dailyGoal: DAILY_TARGET_CAP,
+      customDailyGoal: false,
+      lastBackupAt: null,
+      languages: DEFAULT_LANGUAGES.map((l) => l.code)
+    },
     streak: { current: 0, best: 0, lastActiveDate: null, streakBones: 0 },
-    today: { date: dateKey(), reviewedCount: 0, addedCount: 0 },
+    today: { date: today, reviewedCount: 0, addedCount: 0 },
+    stats: {
+      coins: 0,
+      nightOwlDays: [],
+      titles: [],
+      daily: { day: today, ids: [], sessionBonus: false, target: DAILY_TARGET_CAP }
+    },
+    inventory: {
+      frames: ['default-1', 'default-2'],
+      decor: [],
+      themes: ['y2k-pastel', 'matcha-pixel', 'midnight-ink', 'pocket-paper'],
+      equipped: { frame: 'default-1', decor: [] }
+    },
     activePartner: { dogId: 'corgi', outfitTier: 'common', accessoryId: null },
     cards: [],
     pollStats: {},
     activityLog: [],
     collection: { dogs: ['corgi'], outfits: {}, shards: 0, wishlistDogId: null, pity: { epic: 0, leg: 0 }, bestiary: {} },
     library: {
-      settings: { theme: 'vermilion', sound: true, flipMode: 'cardstock', activeLang: 'en' },
+      settings: { theme: 'y2k-pastel', sound: true, flipMode: 'cardstock', activeLang: 'en' },
       languages: DEFAULT_LANGUAGES.map((l) => ({ ...l })),
       sources: []
     }
   };
 }
 
-function seededState(uid) {
-  const next = createState(uid);
-  next.cards = STARTER_CARDS.map(([lang, word, phonetic, meaning, example, topic], i) => buildCard({
-    id: `w-starter-${lang}-${i + 1}::s-1`,
-    lang, word, phonetic, meaning, example, topic,
-    ext: { examples: [example] }
+function cardsFromPack(packId) {
+  const pack = STARTER_PACKS[packId] || STARTER_PACKS.ielts;
+  return pack.cards.map(([lang, word, phonetic, meaning, example, topic, note], i) => buildCard({
+    id: `w-sample-${pack.id}-${i + 1}::s-1`,
+    lang,
+    word,
+    phonetic,
+    meaning,
+    example,
+    topic,
+    personalNote: note || '',
+    isSample: true,
+    ext: { examples: example ? [example] : [] }
   }));
+}
+
+function seededState(uid, packId = 'ielts') {
+  const next = createState(uid);
+  next.cards = cardsFromPack(packId);
   return next;
+}
+
+function ensureSystemLanguages(languages) {
+  const list = Array.isArray(languages) && languages.length
+    ? languages.map(normalizeLanguageMeta)
+    : DEFAULT_LANGUAGES.map((l) => ({ ...l }));
+  if (!list.some((l) => l.code === 'general')) {
+    list.push({ ...DEFAULT_LANGUAGES.find((l) => l.code === 'general') });
+  }
+  return list;
 }
 
 function reviveState(data, uid) {
@@ -238,6 +449,9 @@ function reviveState(data, uid) {
   }
   const base = createState(uid);
   const merge = (key) => ({ ...base[key], ...(data[key] || {}) });
+  const incomingStats = data.stats || {};
+  const incomingInv = data.inventory || {};
+
   const next = {
     ...base,
     ...data,
@@ -245,6 +459,33 @@ function reviveState(data, uid) {
     profile: merge('profile'),
     streak: merge('streak'),
     today: merge('today'),
+    stats: {
+      ...base.stats,
+      ...incomingStats,
+      nightOwlDays: Array.isArray(incomingStats.nightOwlDays) ? [...new Set(incomingStats.nightOwlDays)] : [],
+      titles: Array.isArray(incomingStats.titles) ? [...new Set(incomingStats.titles)] : [],
+      daily: {
+        ...base.stats.daily,
+        ...(incomingStats.daily || {}),
+        ids: Array.isArray(incomingStats.daily?.ids) ? [...new Set(incomingStats.daily.ids)] : []
+      }
+    },
+    inventory: {
+      ...base.inventory,
+      ...incomingInv,
+      frames: Array.isArray(incomingInv.frames) && incomingInv.frames.length
+        ? [...new Set([...base.inventory.frames, ...incomingInv.frames])]
+        : [...base.inventory.frames],
+      decor: Array.isArray(incomingInv.decor) ? [...new Set(incomingInv.decor)] : [],
+      themes: Array.isArray(incomingInv.themes) && incomingInv.themes.length
+        ? [...new Set([...base.inventory.themes, ...incomingInv.themes])]
+        : [...base.inventory.themes],
+      equipped: {
+        ...base.inventory.equipped,
+        ...(incomingInv.equipped || {}),
+        decor: Array.isArray(incomingInv.equipped?.decor) ? [...incomingInv.equipped.decor] : []
+      }
+    },
     activePartner: merge('activePartner'),
     collection: merge('collection'),
     library: merge('library'),
@@ -252,18 +493,34 @@ function reviveState(data, uid) {
     activityLog: Array.isArray(data.activityLog) ? data.activityLog.slice(0, LOG_LIMIT) : [],
     cards: data.cards.filter((c) => c && typeof c === 'object').map(buildCard)
   };
-  if (!next.library.languages?.length) next.library.languages = base.library.languages;
+
+  // Nâng cấp mặc định v1.0 → v1.5 mượt mà
+  if (next.profile.dailyGoal === 15 && !next.profile.customDailyGoal) {
+    next.profile.dailyGoal = DAILY_TARGET_CAP;
+  }
+  next.library.settings = {
+    ...base.library.settings,
+    ...(next.library.settings || {}),
+    theme: normalizeThemeId(next.library.settings?.theme)
+  };
+  next.library.languages = ensureSystemLanguages(next.library.languages);
   if (!Array.isArray(next.library.sources)) next.library.sources = [];
+  next.profile.languages = next.library.languages.map((l) => l.code);
+
   return next;
 }
 
 // ---------- Migration v1 → v2 ----------
 function cardFromSense(id, word, sense, sourceTimes) {
   const box = clampBox(sense.box);
-  const nextReview = Number(sense.nextReview) || 0; // 0 = chưa ôn lần nào
+  const nextReview = Number(sense.nextReview) || 0;
   const lastReviewed = Number(sense.lastReviewed) || null;
+  const hasReviewed = !!(nextReview && lastReviewed);
   const times = (sense.sourceIds || []).map((sid) => sourceTimes.get(sid)).filter(Number.isFinite);
   const createdAt = times.length ? Math.min(...times) : lastReviewed || Date.now();
+  const lastReviewedDate = hasReviewed ? dateKey(lastReviewed) : null;
+  const dueDate = hasReviewed ? dateKey(box === 1 ? Math.min(nextReview, Date.now()) : nextReview) : null;
+
   return buildCard({
     id,
     word: word.term,
@@ -272,9 +529,11 @@ function cardFromSense(id, word, sense, sourceTimes) {
     example: sense.examples?.[0] || '',
     lang: word.lang,
     topic: sense.topic || DEFAULT_TOPIC,
+    level: hasReviewed ? box : 0,
     box,
-    dueAt: box === 1 ? Math.min(nextReview, Date.now()) : nextReview, // v1: ngăn 1 luôn đến hạn
-    lastReviewedDate: nextReview && lastReviewed ? dateKey(lastReviewed) : null,
+    dueDate,
+    dueAt: dueDate ? dayKeyToDueTs(dueDate) : createdAt,
+    lastReviewedDate,
     createdAt,
     updatedAt: lastReviewed || createdAt,
     personalNote: word.personalNote || '',
@@ -295,14 +554,21 @@ function cardFromSense(id, word, sense, sourceTimes) {
 
 function convertV1(v1, uid) {
   const next = createState(uid);
+  next.migratedAt = Date.now();
   const { todayReviewed, todayDate, ...settings } = v1.settings || {};
   next.library = {
-    settings: { ...next.library.settings, ...settings },
-    languages: v1.languages.length ? v1.languages : next.library.languages,
+    settings: {
+      ...next.library.settings,
+      ...settings,
+      theme: normalizeThemeId(settings.theme)
+    },
+    languages: ensureSystemLanguages(v1.languages),
     sources: Array.isArray(v1.sources) ? v1.sources : []
   };
   next.profile.languages = next.library.languages.map((l) => l.code);
-  if (todayDate === new Date().toISOString().slice(0, 10)) next.today.reviewedCount = Number(todayReviewed) || 0;
+  if (todayDate === dateKey() || todayDate === new Date().toISOString().slice(0, 10)) {
+    next.today.reviewedCount = Number(todayReviewed) || 0;
+  }
 
   const sourceTimes = new Map(next.library.sources.map((s) => [s.id, s.createdAt]));
   const used = new Set();
@@ -318,19 +584,19 @@ function convertV1(v1, uid) {
   return next;
 }
 
-// Trả null nếu không có gì để migrate. Không bao giờ sửa/xóa key v1.
+// Idempotent: chạy lại nhiều lần không ghi đè dữ liệu v2 hợp lệ và không sửa key v1.
 export function migrate(uid) {
   const current = readKey(v2Key(uid)).value;
   if (current) {
     try {
       reviveState(JSON.parse(current), uid);
-      return null; // đã có v2 hợp lệ → không ghi đè
-    } catch { /* v2 hỏng → khôi phục từ v1 */ }
+      return null;
+    } catch { /* v2 hỏng → thử khôi phục từ v1 */ }
   }
   const raw = readKey(V1_KEY).value;
   if (raw === null) return null;
   const owner = readKey(V1_OWNER_KEY).value;
-  if (owner && owner !== uid) return null; // dữ liệu v1 đã thuộc về tài khoản khác
+  if (owner && owner !== uid) return null;
 
   let next;
   try {
@@ -344,20 +610,35 @@ export function migrate(uid) {
     return createState(uid);
   }
 
-  // Snapshot TRƯỚC, ghi v2 SAU
-  if (!writeKey(V1_SNAPSHOT_KEY, raw)) {
+  // Snapshot chỉ ghi 1 lần TRƯỚC khi ghi v2
+  if (readKey(V1_SNAPSHOT_KEY).value === null && !writeKey(V1_SNAPSHOT_KEY, raw)) {
     persist = false;
     storageIssue = 'snapshot_failed';
     return next;
   }
-  if (!persist) return next; // bản v2 hỏng chưa sao lưu được → không ghi đè
+  if (!persist) return next;
   if (!writeKey(v2Key(uid), JSON.stringify(next))) storageIssue = 'v2_write_failed';
-  else if (uid !== 'local_dev') writeKey(V1_OWNER_KEY, uid); // local_dev không "giữ chỗ" dữ liệu
+  else if (uid !== 'local_dev') writeKey(V1_OWNER_KEY, uid);
   return next;
 }
 
 // ---------- Vòng đời store ----------
-export function initStore(uid) {
+function activeCardsList(s = state) {
+  return (s?.cards || []).filter((c) => !c.deletedAt);
+}
+
+function purgeExpiredSoftDeletes() {
+  if (!state) return;
+  const cutoff = Date.now() - SOFT_DELETE_TTL_MS;
+  const expired = state.cards.filter((c) => c.deletedAt && c.deletedAt < cutoff);
+  if (!expired.length) return;
+  const expiredIds = new Set(expired.map((c) => c.id));
+  state.cards = state.cards.filter((c) => !expiredIds.has(c.id));
+  expiredIds.forEach((id) => delete state.pollStats[id]);
+  void dropUnusedImages(expired.map((c) => c.stampImageId));
+}
+
+export function initStore(uid, { seedIfEmpty = true } = {}) {
   const id = cleanText(uid);
   if (!id) throw new Error('initStore: thiếu uid.');
   persist = true;
@@ -369,23 +650,23 @@ export function initStore(uid) {
   if (!stored.ok) {
     persist = false;
     storageIssue = 'storage_unavailable';
-    next = seededState(id);
+    next = seedIfEmpty ? seededState(id) : createState(id);
   } else if (stored.value) {
     try {
       next = reviveState(JSON.parse(stored.value), id);
     } catch (error) {
       console.warn('[store] Dữ liệu v2 bị lỗi:', error);
       storageIssue = 'corrupt_v2';
-      // Không sao lưu được bản hỏng thì tuyệt đối không ghi đè
       if (!writeKey(`${v2Key(id)}_corrupt`, stored.value)) persist = false;
     }
   }
   next ||= migrate(id);
-  // Chỉ nạp 20 từ mẫu khi thật sự mới tinh
-  next ||= storageIssue === 'corrupt_v2' ? createState(id) : seededState(id);
+  next ||= (storageIssue === 'corrupt_v2' || !seedIfEmpty) ? createState(id) : seededState(id);
 
   state = next;
+  purgeExpiredSoftDeletes();
   rollDay();
+  syncThemeCache(state.library.settings.theme);
   saveState();
   try {
     navigator.storage?.persist?.().catch(() => {});
@@ -395,7 +676,21 @@ export function initStore(uid) {
 
 function rollDay() {
   const today = dateKey();
-  if (state.today.date !== today) state.today = { date: today, reviewedCount: 0, addedCount: 0 };
+  const activeCount = activeCardsList(state).length;
+  if (state.today.date !== today) {
+    state.today = { date: today, reviewedCount: 0, addedCount: 0 };
+  }
+  if (!state.stats.daily || state.stats.daily.day !== today) {
+    state.stats.daily = {
+      day: today,
+      ids: [],
+      sessionBonus: false,
+      target: computeDailyTarget(activeCount)
+    };
+  }
+  if (state.stats.daily.target == null || (state.stats.daily.ids.length === 0 && activeCount > 0)) {
+    state.stats.daily.target = computeDailyTarget(activeCount);
+  }
   const last = state.streak.lastActiveDate;
   if (last && last < yesterdayKey()) state.streak.current = 0;
 }
@@ -423,14 +718,18 @@ export function getState() {
   return ensure();
 }
 
-// UI dùng để cảnh báo "dữ liệu sẽ không được lưu"
 export function getStorageStatus() {
   return { persistent: persist && storageIssue !== 'write_failed', issue: storageIssue };
 }
 
+export function commitPendingUndo() {
+  lastUndo = null;
+}
+
 // ---------- Nội bộ: card, log, commit ----------
-const findCard = (cardId) => ensure().cards.find((c) => c.id === cardId) || null;
-const cardsOfWord = (wordId) => ensure().cards.filter((c) => wordIdOf(c) === wordId);
+const findCard = (cardId, includeDeleted = false) =>
+  ensure().cards.find((c) => c.id === cardId && (includeDeleted || !c.deletedAt)) || null;
+const cardsOfWord = (wordId) => activeCardsList(ensure()).filter((c) => wordIdOf(c) === wordId);
 const cardOfSense = (wordId, senseId) => cardsOfWord(wordId).find((c) => senseIdOf(c) === senseId) || null;
 
 function addLog(type, text) {
@@ -443,13 +742,13 @@ function commitCards(cards, field) {
   cards.forEach((card) => { card.updatedAt = Date.now(); });
   const saved = saveState();
   cards.forEach((card) => emit('card:updated', { cardId: card.id, field }));
+  emit('noteka:state-changed', { uid: state.uid, reason: field });
   return saved;
 }
 
 // ---------- Dọn ảnh ----------
 const imageIdsOf = (s) => new Set([s.profile.avatarImageId, ...s.cards.map((c) => c.stampImageId)].filter(Boolean));
 
-// Kho ảnh dùng chung cho mọi tài khoản trên máy: ảnh còn được key khác nhắc tới thì giữ
 function usedByOtherAccount(imageId) {
   const needle = JSON.stringify(imageId);
   try {
@@ -459,48 +758,285 @@ function usedByOtherAccount(imageId) {
     }
     return false;
   } catch {
-    return true; // không kiểm tra được thì không xóa
+    return true;
   }
 }
 
-// Chỉ xét các ảnh vừa bị gỡ, không quét toàn kho. Gọi SAU khi state đã ghi thành công.
 async function dropUnusedImages(candidates) {
   for (const id of new Set(candidates.filter(Boolean))) {
     if (!imageIdsOf(state).has(id) && !usedByOtherAccount(id)) await deleteImage(id);
   }
 }
 
-function applySchedule(card, box) {
+function applySchedule(card, level, today = dateKey()) {
   const now = Date.now();
-  card.box = box;
-  const due = new Date(now);
-  due.setHours(0, 0, 0, 0);
-  due.setDate(due.getDate() + INTERVAL_DAYS[box - 1]);
-  card.dueAt = due.getTime(); // 00:00 giờ địa phương
-  card.lastReviewedDate = dateKey(now);
+  const nextLevel = clampLevel(level);
+  const nextBox = Math.max(1, nextLevel);
+  const dueDate = addDays(today, SRS_INTERVALS[nextLevel] || 1);
+  card.level = nextLevel;
+  card.box = nextBox;
+  card.dueDate = dueDate;
+  card.dueAt = dayKeyToDueTs(dueDate);
+  card.lastReviewedDate = today;
   card.ext.lastReviewedAt = now;
   card.updatedAt = now;
 }
 
-function registerReview(card) {
-  const today = dateKey();
-  const { streak } = state;
-  if (streak.lastActiveDate !== today) {
-    streak.current = streak.lastActiveDate === yesterdayKey() ? streak.current + 1 : 1;
-    streak.best = Math.max(streak.best, streak.current);
-    streak.lastActiveDate = today;
+function checkThemeUnlocks() {
+  const nonSampleCount = activeCardsList(state).filter((c) => !c.isSample).length;
+  const unlockedArcade = state.streak.current >= 5 || state.streak.best >= 5 || nonSampleCount >= 100;
+  if (unlockedArcade && !state.inventory.themes.includes('arcade-secret')) {
+    state.inventory.themes.push('arcade-secret');
+    return 'arcade-secret';
   }
-  state.today.reviewedCount += 1;
-  return addLog('review', `Ôn "${card.word}" → ngăn ${card.box}`);
+  return null;
 }
 
 // ==========================================================================
-// API v2 (Contract mục 3)
+// API v1.5 — Feed, Kinh tế Xu, Theme, Pet, Starter Pack, Quick Inbox, Avatar
+// ==========================================================================
+export function isThemeUnlocked(themeId) {
+  const current = ensure();
+  checkThemeUnlocks();
+  return current.inventory.themes.includes(normalizeThemeId(themeId));
+}
+
+export function setTheme(themeId) {
+  const current = ensure();
+  const id = normalizeThemeId(themeId);
+  if (!isThemeUnlocked(id)) return { ok: false, reason: 'LOCKED' };
+  current.library.settings.theme = id;
+  syncThemeCache(id);
+  saveState();
+  emit('noteka:theme-changed', { theme: id });
+  return { ok: true, theme: id };
+}
+
+export function getFeedSession({ lang = 'all', size = DAILY_TARGET_CAP } = {}) {
+  const current = ensure();
+  const today = dateKey();
+  return buildFeed(current.cards, today, { size, langId: lang });
+}
+
+export function getDailyProgress() {
+  const current = ensure();
+  const today = dateKey();
+  const active = activeCardsList(current);
+  const count = current.stats.daily.day === today ? current.stats.daily.ids.length : 0;
+  const target = Math.max(
+    1,
+    current.stats.daily.target ?? computeDailyTarget(active.length)
+  );
+  const petMood = active.length === 0 || count === 0
+    ? 'sleep'
+    : (count >= target ? 'party' : 'walk');
+
+  return {
+    day: today,
+    count,
+    target: active.length === 0 ? 0 : target,
+    totalActive: active.length,
+    petMood,
+    sessionBonus: !!current.stats.daily.sessionBonus,
+    coins: current.stats.coins,
+    streak: current.streak.current,
+    bestStreak: current.streak.best
+  };
+}
+
+export function getDynamicTitles() {
+  const current = ensure();
+  const titles = [];
+  const nonSample = activeCardsList(current).filter((c) => !c.isSample).length;
+  if ((current.stats.nightOwlDays?.length || 0) >= 3) {
+    titles.push({ id: 'night-owl', label: 'Cú Đêm Lướt Từ' });
+  }
+  if ((current.streak.best || 0) >= 7) {
+    titles.push({ id: 'streak-7', label: 'Giữ Lửa Chăm Chỉ' });
+  }
+  if (nonSample >= 50) {
+    titles.push({ id: 'collector-50', label: 'Người Góp Chữ' });
+  }
+  if (!titles.length) {
+    titles.push({ id: 'newcomer', label: 'Cư Dân Mới' });
+  }
+  return titles;
+}
+
+export function claimTodaySessionBonus(sessionIds = []) {
+  const current = ensure();
+  const today = dateKey();
+  const { stats, awarded, deltaCoins } = claimSessionBonus(current.stats, sessionIds, today);
+  if (!awarded) return { ok: false, awarded: false, deltaCoins: 0, coins: current.stats.coins };
+  current.stats = stats;
+  addLog('bonus', `Chốt phiên 12 thẻ (+${deltaCoins} Xu)`);
+  commitPendingUndo();
+  saveState();
+  emit('noteka:state-changed', { uid: current.uid, reason: 'session-bonus' });
+  return { ok: true, awarded: true, deltaCoins, coins: current.stats.coins };
+}
+
+export function purchaseShopItem({ id, category, price }) {
+  const current = ensure();
+  const cost = Math.max(0, Math.trunc(Number(price)) || 0);
+  if (!id || !['frames', 'decor'].includes(category)) return { ok: false, reason: 'INVALID_ITEM' };
+  commitPendingUndo(); // khóa hoàn tác ngay khi tiêu Xu
+  if (current.inventory[category].includes(id)) return { ok: false, reason: 'ALREADY_OWNED' };
+  if (current.stats.coins < cost) {
+    return { ok: false, reason: 'INSUFFICIENT_COINS', missing: cost - current.stats.coins };
+  }
+  current.stats.coins -= cost;
+  current.inventory[category].push(id);
+  addLog('shop', `Mở khóa vật phẩm (${cost} Xu)`);
+  saveState();
+  emit('noteka:state-changed', { uid: current.uid, reason: 'shop-purchase' });
+  return { ok: true, coins: current.stats.coins };
+}
+
+export function equipShopItem(category, id) {
+  const current = ensure();
+  if (category === 'frame') {
+    if (!current.inventory.frames.includes(id)) return { ok: false, reason: 'NOT_OWNED' };
+    current.inventory.equipped.frame = id;
+  } else if (category === 'decor') {
+    if (!current.inventory.decor.includes(id)) return { ok: false, reason: 'NOT_OWNED' };
+    const list = new Set(current.inventory.equipped.decor || []);
+    if (list.has(id)) list.delete(id);
+    else if (list.size < 3) list.add(id);
+    else return { ok: false, reason: 'MAX_DECOR_REACHED' };
+    current.inventory.equipped.decor = [...list];
+  } else {
+    return { ok: false, reason: 'INVALID_CATEGORY' };
+  }
+  saveState();
+  emit('noteka:state-changed', { uid: current.uid, reason: 'equip' });
+  return { ok: true, equipped: structuredClone(current.inventory.equipped) };
+}
+
+export function setAvatarImageId(avatarImageId) {
+  const current = ensure();
+  const previous = current.profile.avatarImageId;
+  current.profile.avatarImageId = avatarImageId || null;
+  if (saveState()) void dropUnusedImages([previous]);
+  emit('noteka:state-changed', { uid: current.uid, reason: 'avatar' });
+  return current.profile.avatarImageId;
+}
+
+export function hasSampleCards() {
+  return activeCardsList(ensure()).some((c) => c.isSample);
+}
+
+export function installStarterPack(packId = 'ielts') {
+  const current = ensure();
+  const pack = STARTER_PACKS[packId];
+  if (!pack) return { ok: false, reason: 'UNKNOWN_PACK' };
+  ensureShelf(pack.lang);
+  const existingKeys = new Set(
+    activeCardsList(current).map((c) => `${c.lang}::${compareKey(c.word)}`)
+  );
+  const fresh = cardsFromPack(packId).filter((c) => !existingKeys.has(`${c.lang}::${compareKey(c.word)}`));
+  if (fresh.length) {
+    current.cards.unshift(...fresh);
+    current.library.settings.activeLang = pack.lang;
+    rollDay();
+    saveState();
+    emit('card:updated', { cardId: null, field: 'all' });
+    emit('noteka:state-changed', { uid: current.uid, reason: 'starter-pack' });
+  }
+  return { ok: true, added: fresh.length, packId };
+}
+
+export function removeSampleCards() {
+  const current = ensure();
+  const removed = removeCards((c) => c.isSample);
+  finishDelete(removed);
+  return { removedCount: removed.length };
+}
+
+// Quick Inbox: chỉ cần gõ Từ gốc, nghĩa có thể điền sau
+export function addQuickCard({ word, lang, topic, phonetic = '' } = {}) {
+  ensure();
+  const cleanWord = cleanText(word);
+  if (!cleanWord) return { ok: false, reason: 'EMPTY_WORD' };
+  const langCode = compareKey(lang || state.library.settings.activeLang || 'general');
+  const existing = activeCardsList(state).find(
+    (c) => c.lang === langCode && compareKey(c.word) === compareKey(cleanWord)
+  );
+  if (existing) return { ok: false, duplicate: true, card: existing };
+
+  ensureShelf(langCode);
+  const card = buildCard({
+    word: cleanWord,
+    phonetic: cleanText(phonetic),
+    meaning: '',
+    example: '',
+    lang: langCode,
+    topic: cleanText(topic) || QUICK_INBOX_TOPIC,
+    needsMeaning: true
+  });
+  state.cards.unshift(card);
+  state.today.addedCount += 1;
+  addLog('add', `Bắn nhanh "${cleanWord}"`);
+  checkThemeUnlocks();
+  saveState();
+  emit('card:updated', { cardId: card.id, field: 'created' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'quick-add' });
+  return { ok: true, card };
+}
+
+export function addCardNote(cardId, text, { pinned = false } = {}) {
+  const card = findCard(cardId);
+  const clean = cleanText(text);
+  if (!card || !clean) return null;
+  if (pinned) card.notes.forEach((n) => { n.pinned = false; });
+  const note = { id: createId('n'), text: clean, pinned: !!pinned };
+  card.notes.push(note);
+  card.personalNote = card.notes.map((n) => n.text).join('\n');
+  commitCards([card], 'personalNote');
+  return note;
+}
+
+export function togglePinNote(cardId, noteId) {
+  const card = findCard(cardId);
+  if (!card) return null;
+  const target = card.notes.find((n) => n.id === noteId);
+  if (!target) return null;
+  const nextPinned = !target.pinned;
+  card.notes.forEach((n) => { n.pinned = false; });
+  target.pinned = nextPinned;
+  commitCards([card], 'personalNote');
+  return target;
+}
+
+export function softDeleteCard(cardId) {
+  const card = findCard(cardId);
+  if (!card) return false;
+  card.deletedAt = Date.now();
+  commitPendingUndo();
+  saveState();
+  emit('card:updated', { cardId: card.id, field: 'deleted' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'soft-delete' });
+  return true;
+}
+
+export function restoreCard(cardId) {
+  const card = findCard(cardId, true);
+  if (!card || !card.deletedAt) return false;
+  card.deletedAt = null;
+  card.updatedAt = Date.now();
+  saveState();
+  emit('card:updated', { cardId: card.id, field: 'restored' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'restore' });
+  return true;
+}
+
+// ==========================================================================
+// API v2 (Contract mục 3 — giữ tương thích 100%)
 // ==========================================================================
 export function getDueCards(topic, lang) {
   const now = Date.now();
   const code = compareKey(lang);
-  return ensure().cards
+  return activeCardsList(ensure())
     .filter((c) => c.dueAt <= now && (!topic || topic === 'all' || c.topic === topic)
       && (!code || code === 'all' || c.lang === code))
     .sort((a, b) => a.dueAt - b.dueAt);
@@ -509,18 +1045,18 @@ export function getDueCards(topic, lang) {
 export function getOnThisDayCards() {
   const startOfDay = (ts) => new Date(ts).setHours(0, 0, 0, 0);
   const today = startOfDay(Date.now());
-  return ensure().cards.filter((c) => {
+  return activeCardsList(ensure()).filter((c) => {
     const age = Math.round((today - startOfDay(c.createdAt)) / DAY_MS);
     return age >= 28 && age <= 32;
   });
 }
 
-export function canBoxUp(cardId, revealed) {
+export function canBoxUp(cardId, revealed, { allowEarly = false } = {}) {
   const card = findCard(cardId);
   if (!card) return { ok: false, reason: 'NOT_FOUND' };
   if (revealed !== true) return { ok: false, reason: 'NOT_REVEALED' };
   if (card.lastReviewedDate === dateKey()) return { ok: false, reason: 'ALREADY_REVIEWED_TODAY' };
-  if (card.dueAt > Date.now()) return { ok: false, reason: 'NOT_DUE' };
+  if (!allowEarly && card.dueAt > Date.now()) return { ok: false, reason: 'NOT_DUE' };
   return { ok: true };
 }
 
@@ -528,59 +1064,116 @@ export function reviewCard(cardId, action, opts = {}) {
   const card = findCard(cardId);
   if (!card) return { ok: false, reason: 'NOT_FOUND' };
   if (action !== 'up' && action !== 'again') return { ok: false, reason: 'BAD_ACTION' };
-  if (action === 'up') {
-    const gate = canBoxUp(cardId, opts?.revealed);
-    if (!gate.ok) return { ok: false, reason: gate.reason, card };
+
+  const today = dateKey();
+  if (action === 'up' && opts?.revealed !== true) {
+    return { ok: false, reason: 'NOT_REVEALED', card };
   }
 
-  const { box, dueAt, wrongCount, lastReviewedDate, updatedAt } = card;
+  // Đã chấm hôm nay: không đổi lịch SRS, không cộng thêm Xu, không đè Undo
+  if (card.lastReviewedDate === today) {
+    return {
+      ok: true,
+      alreadyReviewedToday: true,
+      undoToken: null,
+      reward: { coins: 0, isCrit: false },
+      card
+    };
+  }
+
   const undo = {
     token: createId('undo'),
     cardId,
-    fields: { box, dueAt, wrongCount, lastReviewedDate, updatedAt },
-    lastReviewedAt: card.ext.lastReviewedAt,
-    streak: { ...state.streak },
-    date: state.today.date
+    cardSnapshot: structuredClone(card),
+    statsSnapshot: structuredClone(state.stats),
+    streakSnapshot: structuredClone(state.streak),
+    todaySnapshot: structuredClone(state.today),
+    inventorySnapshot: structuredClone(state.inventory),
+    entry: null
   };
 
-  applySchedule(card, action === 'up' ? Math.min(4, box + 1) : 1);
+  const nextLevel = action === 'up' ? Math.min(4, (card.level || 0) + 1) : 1;
+  applySchedule(card, nextLevel, today);
   if (action === 'again') card.wrongCount += 1;
-  undo.entry = registerReview(card);
+
+  // Thưởng Xu trung lập cho cả hai nút, trần 36 từ/ngày, Crit cố định theo hash
+  const daily = state.stats.daily;
+  let deltaCoins = 0;
+  let crit = false;
+  if (!daily.ids.includes(card.id)) {
+    daily.ids.push(card.id);
+    if (daily.ids.length <= DAILY_REWARD_WORD_CAP) {
+      crit = isCrit(`${state.uid}|${card.id}|${today}`);
+      deltaCoins = crit ? CRIT_REVIEW_COINS : BASE_REVIEW_COINS;
+      state.stats.coins += deltaCoins;
+    }
+    state.streak.current = nextStreak(state.streak.current, state.streak.lastActiveDate, today);
+    state.streak.best = Math.max(state.streak.best, state.streak.current);
+    state.streak.lastActiveDate = today;
+
+    if (isNightOwlHour() && !state.stats.nightOwlDays.includes(today)) {
+      state.stats.nightOwlDays.push(today);
+    }
+  }
+  state.today.reviewedCount = daily.ids.length;
+
+  const unlockedTheme = checkThemeUnlocks();
+  undo.entry = addLog(
+    'review',
+    `Ôn "${card.word}" → bậc ${card.level}${deltaCoins ? ` (+${deltaCoins} Xu)` : ''}`
+  );
   lastUndo = undo;
   saveState();
 
-  emit('card:reviewed', { cardId, action, box: card.box, todayCount: state.today.reviewedCount, undoToken: undo.token });
-  return { ok: true, undoToken: undo.token, card };
+  const detail = {
+    cardId,
+    action,
+    box: card.box,
+    level: card.level,
+    status: statusOf(card, today),
+    todayCount: state.today.reviewedCount,
+    undoToken: undo.token,
+    reward: { coins: deltaCoins, isCrit: crit },
+    unlockedTheme
+  };
+  emit('card:reviewed', detail);
+  emit('noteka:state-changed', { uid: state.uid, reason: 'review' });
+  return { ok: true, undoToken: undo.token, reward: detail.reward, unlockedTheme, card };
 }
 
 export function undoLastReview(undoToken) {
   if (!lastUndo || lastUndo.token !== undoToken) return false;
   const undo = lastUndo;
   lastUndo = null;
-  const card = findCard(undo.cardId);
-  if (!card) return false;
+  const idx = state.cards.findIndex((c) => c.id === undo.cardId);
+  if (idx === -1) return false;
 
-  Object.assign(card, undo.fields);
-  card.ext.lastReviewedAt = undo.lastReviewedAt;
-  state.streak = undo.streak;
-  if (state.today.date === undo.date) state.today.reviewedCount = Math.max(0, state.today.reviewedCount - 1);
+  state.cards[idx] = buildCard(undo.cardSnapshot);
+  state.stats = undo.statsSnapshot;
+  state.streak = undo.streakSnapshot;
+  state.today = undo.todaySnapshot;
+  state.inventory = undo.inventorySnapshot;
   state.activityLog = state.activityLog.filter((e) => e !== undo.entry);
   saveState();
-  emit('card:updated', { cardId: card.id, field: 'review' });
+
+  emit('card:updated', { cardId: undo.cardId, field: 'review' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'undo' });
   return true;
 }
 
-// Nhận cardId (v2) hoặc wordId (v1: áp cho mọi lớp nghĩa)
 export function updatePersonalNote(cardId, note) {
   const card = findCard(cardId);
   const targets = card ? [card] : cardsOfWord(cardId);
   if (!targets.length) return null;
-  targets.forEach((c) => { c.personalNote = cleanText(note); });
+  const clean = cleanText(note);
+  targets.forEach((c) => {
+    c.personalNote = clean;
+    c.notes = clean ? [{ id: c.notes[0]?.id || createId('n'), text: clean, pinned: !!c.notes[0]?.pinned }] : [];
+  });
   commitCards(targets, 'personalNote');
   return targets[0];
 }
 
-// cardId → trả Card (v2); wordId → trả boolean như v1
 export function toggleDogEar(cardId) {
   const card = findCard(cardId);
   const targets = card ? [card] : cardsOfWord(cardId);
@@ -612,46 +1205,112 @@ export function recordPollAnswer(cardId, isCorrect) {
 function ensureShelf(code) {
   const { languages } = state.library;
   if (!languages.some((l) => l.code === code)) {
-    languages.push({ code, label: code.toUpperCase(), name: code.toUpperCase(), speech: 'en-US', schema: 'standard' });
+    languages.push(normalizeLanguageMeta({ code }));
   }
   if (!state.profile.languages.includes(code)) state.profile.languages.push(code);
 }
 
-// Trùng = cùng ngôn ngữ + cùng từ. Thêm nghĩa mới cho từ cũ: dùng addManualEntry().
 export function addCard(payload = {}) {
   ensure();
   const word = cleanText(payload.word);
   const meaning = cleanText(payload.meaning);
-  if (!word || !meaning) return { ok: false };
+  if (!word) return { ok: false };
+  if (!meaning && !payload.allowEmptyMeaning) return { ok: false };
+
   const lang = compareKey(payload.lang || state.library.settings.activeLang);
-  const existing = state.cards.find((c) => c.lang === lang && compareKey(c.word) === compareKey(word));
+  const existing = activeCardsList(state).find((c) => c.lang === lang && compareKey(c.word) === compareKey(word));
   if (existing) return { ok: false, duplicate: true, card: existing };
 
   const example = cleanText(payload.example);
   const card = buildCard({
-    word, meaning, example, lang,
+    word,
+    meaning,
+    example,
+    lang,
     phonetic: cleanText(payload.phonetic),
-    topic: cleanText(payload.topic) || DEFAULT_TOPIC,
+    reading: Array.isArray(payload.reading) ? payload.reading : null,
+    topic: cleanText(payload.topic) || (meaning ? DEFAULT_TOPIC : QUICK_INBOX_TOPIC),
     personalNote: cleanText(payload.personalNote),
     stampImageId: payload.stampImageId || null,
     dogEared: !!payload.dogEared,
+    needsMeaning: !meaning,
     ext: { ...(payload.ext || {}), examples: example ? [example] : [] }
   });
   ensureShelf(lang);
   state.cards.unshift(card);
   state.today.addedCount += 1;
   addLog('add', `Thêm "${word}"`);
+  checkThemeUnlocks();
   saveState();
   emit('card:updated', { cardId: card.id, field: 'created' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'created' });
   return { ok: true, card };
 }
 
-// ---------- Sao lưu / khôi phục ----------
+// ---------- Sao lưu / khôi phục an toàn (chặn SVG/XSS + Preview + Merge/Replace) ----------
+function validateBackupImages(images) {
+  if (images == null) return {};
+  if (typeof images !== 'object' || Array.isArray(images)) {
+    throw new Error('Dữ liệu ảnh trong file backup không hợp lệ.');
+  }
+  const safe = {};
+  for (const [id, dataUrl] of Object.entries(images)) {
+    if (typeof dataUrl !== 'string' || !SAFE_IMAGE_DATA_URL.test(dataUrl)) {
+      throw new Error(`Ảnh "${id}" có định dạng không an toàn (chỉ chấp nhận JPEG/PNG/WebP).`);
+    }
+    safe[id] = dataUrl;
+  }
+  return safe;
+}
+
+function parseBackupJson(jsonString) {
+  if (typeof jsonString !== 'string' || jsonString.length > MAX_BACKUP_BYTES) {
+    throw new Error('File backup vượt quá giới hạn 15MB hoặc không hợp lệ.');
+  }
+  return JSON.parse(jsonString);
+}
+
 function stateFromBackup(data, uid) {
-  const payload = data?.state ?? data;
+  const payload = data?.state ?? data?.data ?? data;
   if (payload?.schemaVersion === 2) return reviveState(payload, uid);
   if (isV1(payload)) return convertV1(payload, uid);
   throw new Error('File JSON không đúng định dạng tủ Noteka.');
+}
+
+function mergeStates(current, incoming) {
+  const merged = structuredClone(current);
+  // Gộp ngôn ngữ
+  const langMap = new Map(merged.library.languages.map((l) => [l.code, l]));
+  for (const l of incoming.library.languages) {
+    if (!langMap.has(l.code)) merged.library.languages.push(l);
+  }
+  merged.profile.languages = merged.library.languages.map((l) => l.code);
+
+  // Gộp nguồn
+  const srcIds = new Set(merged.library.sources.map((s) => s.id));
+  for (const s of incoming.library.sources) {
+    if (!srcIds.has(s.id)) merged.library.sources.push(s);
+  }
+
+  // Gộp thẻ (tránh trùng theo lang + word + meaning)
+  const cardKeys = new Set(
+    merged.cards.map((c) => `${c.lang}::${compareKey(c.word)}::${compareKey(c.meaning)}`)
+  );
+  for (const c of incoming.cards) {
+    const k = `${c.lang}::${compareKey(c.word)}::${compareKey(c.meaning)}`;
+    if (!cardKeys.has(k)) {
+      cardKeys.add(k);
+      merged.cards.push(c);
+    }
+  }
+
+  merged.stats.coins = Math.max(merged.stats.coins, incoming.stats.coins);
+  merged.streak.best = Math.max(merged.streak.best, incoming.streak.best);
+  merged.inventory.frames = [...new Set([...merged.inventory.frames, ...incoming.inventory.frames])];
+  merged.inventory.decor = [...new Set([...merged.inventory.decor, ...incoming.inventory.decor])];
+  merged.inventory.themes = [...new Set([...merged.inventory.themes, ...incoming.inventory.themes])];
+  merged.profile.avatarImageId ||= incoming.profile.avatarImageId;
+  return merged;
 }
 
 function replaceState(next) {
@@ -661,37 +1320,84 @@ function replaceState(next) {
   state = next;
   lastUndo = null;
   rollDay();
+  syncThemeCache(state.library.settings.theme);
   emit('card:updated', { cardId: null, field: 'all' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'import' });
+}
+
+export function previewFullBackup(jsonString) {
+  const { uid } = ensure();
+  const data = parseBackupJson(jsonString);
+  const safeImages = validateBackupImages(data.images);
+  const parsedState = stateFromBackup(data, uid);
+  return {
+    cardsCount: activeCardsList(parsedState).length,
+    coins: parsedState.stats.coins,
+    streak: parsedState.streak.current,
+    languagesCount: parsedState.library.languages.length,
+    imagesCount: Object.keys(safeImages).length,
+    exportedAt: data.exportedAt || null
+  };
 }
 
 export async function exportFullBackup() {
   const current = ensure();
-  const images = await exportAllImagesBase64([...imageIdsOf(current)]); // chỉ ảnh của tài khoản này
-  return JSON.stringify({ format: 'noteka-full-backup', exportedAt: Date.now(), state: current, images });
+  current.profile.lastBackupAt = Date.now();
+  saveState();
+  const images = await exportAllImagesBase64([...imageIdsOf(current)]);
+  return JSON.stringify({
+    app: 'noteka',
+    format: 'noteka-full-backup',
+    schemaVersion: 2,
+    exportedAt: current.profile.lastBackupAt,
+    state: current,
+    images
+  });
 }
 
-export async function importFullBackup(jsonString) {
+export async function importFullBackup(jsonString, { mode = 'replace' } = {}) {
   const { uid } = ensure();
-  const data = JSON.parse(jsonString);
+  const data = parseBackupJson(jsonString);
+  const safeImages = validateBackupImages(data.images);
+  const incomingState = stateFromBackup(data, uid);
+
+  const prevSnapshot = structuredClone(state);
   const oldImageIds = [...imageIdsOf(state)];
-  replaceState(stateFromBackup(data, uid)); // validate xong mới đụng tới dữ liệu
-  const imagesCount = await importAllImagesBase64(data.images);
-  if (persist) await dropUnusedImages(oldImageIds); // persist=true ⇒ replaceState đã ghi được
-  emit('card:updated', { cardId: null, field: 'images' });
-  return { cardsCount: state.cards.length, imagesCount };
+  const nextState = mode === 'merge' ? mergeStates(state, incomingState) : incomingState;
+
+  replaceState(nextState);
+  try {
+    const imagesCount = Object.keys(safeImages).length
+      ? await importAllImagesBase64(safeImages)
+      : 0;
+    if (persist && mode === 'replace') await dropUnusedImages(oldImageIds);
+    emit('card:updated', { cardId: null, field: 'images' });
+    return { cardsCount: activeCardsList(state).length, imagesCount, mode };
+  } catch (error) {
+    // Rollback an toàn nếu nạp ảnh thất bại
+    replaceState(prevSnapshot);
+    throw error;
+  }
 }
 
 // ==========================================================================
-// TƯƠNG THÍCH v1 — word/sense là "view" dựng từ cards (sửa view không tự lưu)
+// TƯƠNG THÍCH v1 — word/sense là "view" dựng từ cards
 // ==========================================================================
 function toSense(c) {
   const { pos, subtopic, nuance, collocations, examples, sourceIds, lastReviewedAt } = c.ext;
   return {
-    id: senseIdOf(c), pos, topic: c.topic, subtopic, meaning: c.meaning, nuance,
+    id: senseIdOf(c),
+    pos,
+    topic: c.topic,
+    subtopic,
+    meaning: c.meaning,
+    nuance,
     collocations: [...collocations],
     examples: examples.length ? [...examples] : [c.example].filter(Boolean),
     sourceIds: [...sourceIds],
-    box: c.box, lastReviewed: lastReviewedAt ?? c.createdAt, nextReview: c.dueAt
+    box: c.box,
+    lastReviewed: lastReviewedAt ?? c.createdAt,
+    nextReview: c.dueAt
   };
 }
 
@@ -721,12 +1427,16 @@ function groupWords(cards) {
 }
 
 function legacyView() {
-  const { library, cards } = ensure();
-  return { settings: getSettings(), languages: library.languages, sources: library.sources, words: groupWords(cards) };
+  const { library } = ensure();
+  return {
+    settings: getSettings(),
+    languages: library.languages,
+    sources: library.sources,
+    words: groupWords(activeCardsList(state))
+  };
 }
 
 export function loadState() {
-  // Chế độ RAM: đọc lại sẽ mất dữ liệu trong phiên nên giữ nguyên
   if (state && getStorageStatus().persistent) initStore(state.uid);
   return legacyView();
 }
@@ -735,6 +1445,7 @@ export function resetState() {
   const { uid } = ensure();
   state = seededState(uid);
   lastUndo = null;
+  syncThemeCache(state.library.settings.theme);
   saveState();
   emit('card:updated', { cardId: null, field: 'all' });
   return legacyView();
@@ -747,9 +1458,15 @@ export function getSettings() {
 
 export function updateSettings(patch) {
   const { todayReviewed, todayDate, ...rest } = patch || {};
+  if (rest.theme !== undefined) {
+    rest.theme = normalizeThemeId(rest.theme);
+    syncThemeCache(rest.theme);
+  }
   Object.assign(ensure().library.settings, rest);
   if (todayReviewed !== undefined) state.today.reviewedCount = Number(todayReviewed) || 0;
   saveState();
+  if (rest.theme !== undefined) emit('noteka:theme-changed', { theme: rest.theme });
+  if (rest.activeLang !== undefined) emit('noteka:language-changed', { lang: rest.activeLang });
   return getSettings();
 }
 
@@ -758,26 +1475,35 @@ export function getLanguages() {
 }
 
 export function getLanguageMeta(code) {
-  return getLanguages().find((l) => l.code === code) || getLanguages()[0];
+  const clean = compareKey(code);
+  return getLanguages().find((l) => l.code === clean) || getLanguages()[0];
 }
 
-export function addLanguage({ code, name, speech, schema }) {
-  const cleanCode = compareKey(code).replace(/[^a-z0-9]/g, '').slice(0, 4);
-  if (!cleanCode) throw new Error('Mã ngôn ngữ không hợp lệ.');
-  if (getLanguages().some((l) => l.code === cleanCode)) {
-    throw new Error(`Kệ ngôn ngữ "${cleanCode.toUpperCase()}" đã tồn tại.`);
+export function addLanguage({ code, label, name, emoji, speech, schema, enableLookup } = {}) {
+  const rawSlug = compareKey(code || name || label)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 12);
+  if (!rawSlug) throw new Error('Mã ngôn ngữ không hợp lệ.');
+  if (getLanguages().some((l) => l.code === rawSlug)) {
+    throw new Error(`Kệ ngôn ngữ "${rawSlug.toUpperCase()}" đã tồn tại.`);
   }
-  const newLang = {
-    code: cleanCode,
-    label: cleanCode.toUpperCase(),
-    name: cleanText(name) || cleanCode.toUpperCase(),
-    speech: cleanText(speech) || 'en-US',
-    schema: schema || 'standard'
-  };
+  const newLang = normalizeLanguageMeta({
+    code: rawSlug,
+    label: cleanText(label || name || rawSlug.toUpperCase()).slice(0, 20),
+    name: cleanText(name || label || rawSlug.toUpperCase()).slice(0, 20),
+    emoji: cleanText(emoji || '🏷️').slice(0, 6),
+    speech: cleanText(speech || ''),
+    schema: schema || 'standard',
+    enableLookup: enableLookup === true
+  });
   state.library.languages.push(newLang);
-  ensureShelf(cleanCode);
-  state.library.settings.activeLang = cleanCode;
+  ensureShelf(rawSlug);
+  state.library.settings.activeLang = rawSlug;
   saveState();
+  emit('noteka:language-changed', { lang: rawSlug });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'language-added' });
   return newLang;
 }
 
@@ -790,7 +1516,7 @@ export function getSourceName(sourceId) {
 }
 
 export function getWords(lang) {
-  return groupWords(ensure().cards.filter((c) => c.lang === lang));
+  return groupWords(activeCardsList(ensure()).filter((c) => c.lang === lang));
 }
 
 export function getWordById(id) {
@@ -810,7 +1536,6 @@ export function computeInkState(lastReviewed, box = 1) {
 }
 
 export function getWordInkState(word) {
-  // Lấy độ mực phai thấp nhất trong các lớp nghĩa để dễ nhận ra cần cứu
   const states = word.senses.map((s) => computeInkState(s.lastReviewed, s.box));
   return states.reduce((min, cur) => (cur.percent < min.percent ? cur : min), states[0]);
 }
@@ -850,7 +1575,6 @@ export function getCardsForLang(lang) {
   return cards;
 }
 
-// grade: 1 quên · 2 khó (giữ ngăn) · 3 thuộc (chịu cùng luật chống thả tim lậu)
 export function gradeCard(wordId, senseId, grade) {
   const card = cardOfSense(wordId, senseId);
   if (!card) return null;
@@ -861,8 +1585,7 @@ export function gradeCard(wordId, senseId, grade) {
   } else if (grade === 3) {
     reason = reviewCard(card.id, 'up', { revealed: true }).reason;
   } else {
-    applySchedule(card, oldBox);
-    registerReview(card);
+    applySchedule(card, Math.max(1, card.level || oldBox));
     lastUndo = null;
     saveState();
     emit('card:updated', { cardId: card.id, field: 'review' });
@@ -924,7 +1647,6 @@ function buildSubtopics(node, minSubtopicCount) {
   return result;
 }
 
-// ---------- TRẠM KIỂM DUYỆT (SOI TRÙNG & ĐA NGHĨA) ----------
 export function analyzeImportPayload(rawItems, lang) {
   const existingWords = getWords(lang);
   return rawItems.map((item, idx) => {
@@ -933,9 +1655,7 @@ export function analyzeImportPayload(rawItems, lang) {
     const subtopic = String(item.subtopic || '').trim();
     const meaning = String(item.meaning || '').trim();
 
-    const matchedWord = existingWords.find(
-      (w) => w.term.toLowerCase() === term.toLowerCase()
-    );
+    const matchedWord = existingWords.find((w) => w.term.toLowerCase() === term.toLowerCase());
 
     let status = 'new';
     let note = 'Từ mới tinh · Sẽ tạo thẻ & mục từ điển mới';
@@ -992,8 +1712,7 @@ export function commitImport({ sourceName, lang, reviewedItems }) {
   let taggedDup = 0;
 
   for (const r of selected) {
-    const group = state.cards.filter((c) => c.lang === lang && compareKey(c.word) === compareKey(r.term));
-    // Cùng tiêu chí "trùng" với analyzeImportPayload (chủ đề HOẶC 12 ký tự đầu của nghĩa)
+    const group = activeCardsList(state).filter((c) => c.lang === lang && compareKey(c.word) === compareKey(r.term));
     const same = group.find((c) => compareKey(c.topic) === compareKey(r.topic) ||
       compareKey(c.meaning).slice(0, 12) === compareKey(r.meaning).slice(0, 12));
     if (r.status === 'duplicate' && same) {
@@ -1014,9 +1733,15 @@ export function commitImport({ sourceName, lang, reviewedItems }) {
       personalNote: head?.personalNote || '',
       dogEared: !!head?.dogEared,
       ext: {
-        pos: r.pos, subtopic: r.subtopic, extra: head ? head.ext.extra : r.extra, nuance: r.nuance,
-        collocations: r.collocations, examples: r.examples,
-        related: head ? [...head.ext.related] : r.related, sourceIds: [sourceId], lastReviewedAt: Date.now()
+        pos: r.pos,
+        subtopic: r.subtopic,
+        extra: head ? head.ext.extra : r.extra,
+        nuance: r.nuance,
+        collocations: r.collocations,
+        examples: r.examples,
+        related: head ? [...head.ext.related] : r.related,
+        sourceIds: [sourceId],
+        lastReviewedAt: Date.now()
       }
     });
     if (head) {
@@ -1030,19 +1755,19 @@ export function commitImport({ sourceName, lang, reviewedItems }) {
 
   state.today.addedCount += addedNew + mergedPoly;
   addLog('import', `Nhập "${cleanSourceName}": ${addedNew + mergedPoly} thẻ mới`);
+  checkThemeUnlocks();
   saveState();
   emit('card:updated', { cardId: null, field: 'all' });
   return { addedNew, mergedPoly, taggedDup, sourceName: cleanSourceName };
 }
 
-// Đồng bộ, KHÔNG kèm ảnh. Bản đầy đủ: exportFullBackup()
 export function exportBackupJSON() {
   return JSON.stringify(ensure(), null, 2);
 }
 
 export function importBackupJSON(rawText) {
   const { uid } = ensure();
-  replaceState(stateFromBackup(JSON.parse(rawText), uid));
+  replaceState(stateFromBackup(parseBackupJson(rawText), uid));
   return legacyView();
 }
 
@@ -1055,7 +1780,7 @@ export function addManualEntry(payload = {}) {
 
   if (!getLanguages().some((l) => l.code === lang)) throw new Error('Kệ ngôn ngữ không tồn tại.');
   if (!term) throw new Error('Từ vựng không được để trống.');
-  if (!meaning) throw new Error('Nghĩa không được để trống.');
+  if (!meaning && !payload.allowEmptyMeaning) throw new Error('Nghĩa không được để trống.');
   if (sourceId && !state.library.sources.some((s) => s.id === sourceId && s.lang === lang)) {
     throw new Error('File nguồn không tồn tại trong kệ ngôn ngữ này.');
   }
@@ -1066,9 +1791,11 @@ export function addManualEntry(payload = {}) {
     word: term,
     meaning,
     example: examples[0] || '',
-    topic: cleanText(payload.topic) || DEFAULT_TOPIC,
+    topic: cleanText(payload.topic) || (meaning ? DEFAULT_TOPIC : QUICK_INBOX_TOPIC),
     phonetic: cleanText(payload.phonetic),
+    reading: Array.isArray(payload.reading) ? payload.reading : null,
     personalNote: cleanText(payload.personalNote),
+    needsMeaning: !meaning,
     ext: {
       pos: cleanText(payload.pos) || DEFAULT_POS,
       subtopic: cleanText(payload.subtopic),
@@ -1082,7 +1809,7 @@ export function addManualEntry(payload = {}) {
     }
   });
 
-  const group = state.cards.filter((c) => c.lang === lang && compareKey(c.word) === compareKey(term));
+  const group = activeCardsList(state).filter((c) => c.lang === lang && compareKey(c.word) === compareKey(term));
   let target = fresh;
   let mode = 'created';
 
@@ -1097,7 +1824,6 @@ export function addManualEntry(payload = {}) {
       c.ext.related = mergeLists(c.ext.related, fresh.ext.related);
       if (note && !c.personalNote.includes(note)) c.personalNote = [c.personalNote, note].filter(Boolean).join('\n');
     });
-    // Trùng hệt (nghĩa + chủ đề + loại từ) → bổ sung thẻ cũ, không sinh thẻ đôi
     const twin = group.find((c) => compareKey(c.meaning) === compareKey(meaning) &&
       compareKey(c.topic) === compareKey(fresh.topic) && compareKey(c.ext.pos) === compareKey(fresh.ext.pos));
     if (twin) {
@@ -1112,7 +1838,10 @@ export function addManualEntry(payload = {}) {
       const [head] = group;
       Object.assign(fresh, {
         id: `${wordIdOf(head)}::${senseIdOf(fresh)}`,
-        word: head.word, phonetic: head.phonetic, personalNote: head.personalNote, dogEared: head.dogEared
+        word: head.word,
+        phonetic: head.phonetic,
+        personalNote: head.personalNote,
+        dogEared: head.dogEared
       });
       fresh.ext.extra = head.ext.extra;
       fresh.ext.related = [...head.ext.related];
@@ -1123,6 +1852,7 @@ export function addManualEntry(payload = {}) {
   if (target === fresh) state.today.addedCount += 1;
   addLog('add', `Thêm "${term}"`);
   target.updatedAt = Date.now();
+  checkThemeUnlocks();
   saveState();
   emit('card:updated', { cardId: target.id, field: mode });
   return { mode, word: getWordById(wordIdOf(target)), sense: toSense(target) };
@@ -1132,12 +1862,11 @@ export function updateWordMeta(wordId, { term, phonetic, extra, related, persona
   const group = cardsOfWord(wordId);
   if (!group.length) return null;
 
-  // Kiểm tra term trước khi sửa bất kỳ trường nào
   let nextTerm;
   if (term !== undefined) {
     nextTerm = cleanText(term);
     if (!nextTerm) throw new Error('Từ vựng không được để trống.');
-    const clash = state.cards.some((c) => c.lang === group[0].lang && wordIdOf(c) !== wordId &&
+    const clash = activeCardsList(state).some((c) => c.lang === group[0].lang && wordIdOf(c) !== wordId &&
       compareKey(c.word) === compareKey(nextTerm));
     if (clash) throw new Error(`Từ "${nextTerm}" đã có trong kệ ngôn ngữ này.`);
   }
@@ -1157,8 +1886,9 @@ export function updateSense(wordId, senseId, patch = {}) {
   if (!card) return null;
 
   const meaning = patch.meaning === undefined ? card.meaning : cleanText(patch.meaning);
-  if (!meaning) throw new Error('Nghĩa không được để trống.');
+  if (!meaning && !patch.allowEmptyMeaning) throw new Error('Nghĩa không được để trống.');
   card.meaning = meaning;
+  card.needsMeaning = !meaning;
   if (patch.pos !== undefined) card.ext.pos = cleanText(patch.pos) || DEFAULT_POS;
   if (patch.topic !== undefined) card.topic = cleanText(patch.topic) || DEFAULT_TOPIC;
   if (patch.subtopic !== undefined) card.ext.subtopic = cleanText(patch.subtopic);
@@ -1178,7 +1908,7 @@ export function renameTopic(lang, oldTopic, newTopic) {
   if (!nextTopic) throw new Error('Tên chủ đề mới không được để trống.');
   if (!oldKey) return 0;
 
-  const changed = ensure().cards.filter((c) => c.lang === lang && compareKey(c.topic || DEFAULT_TOPIC) === oldKey);
+  const changed = activeCardsList(ensure()).filter((c) => c.lang === lang && compareKey(c.topic || DEFAULT_TOPIC) === oldKey);
   changed.forEach((c) => { c.topic = nextTopic; });
   if (changed.length) commitCards(changed, 'topic');
   return changed.length;
@@ -1197,6 +1927,7 @@ function removeCards(shouldRemove) {
 function finishDelete(removed) {
   const saved = saveState();
   emit('card:updated', { cardId: null, field: 'deleted' });
+  emit('noteka:state-changed', { uid: state.uid, reason: 'deleted' });
   if (saved) void dropUnusedImages(removed.map((c) => c.stampImageId));
 }
 
@@ -1218,7 +1949,7 @@ export function deleteSource(sourceId, removeExclusiveWords = false) {
 
   let untaggedSenses = 0;
   const doomed = new Set();
-  for (const card of state.cards) {
+  for (const card of activeCardsList(state)) {
     if (!card.ext.sourceIds.includes(sourceId)) continue;
     card.ext.sourceIds = card.ext.sourceIds.filter((id) => id !== sourceId);
     if (removeExclusiveWords && !card.ext.sourceIds.length) doomed.add(card.id);
@@ -1231,22 +1962,44 @@ export function deleteSource(sourceId, removeExclusiveWords = false) {
   return { untaggedSenses, removedSenses: removed.length, removedWords };
 }
 
-export function deleteLanguage(langCode) {
+// Mặc định chuyển toàn bộ từ sang kệ "Chung" (general) thay vì xóa mất từ của người học
+export function deleteLanguage(langCode, { deleteCards = false } = {}) {
   const code = compareKey(langCode);
   const { languages } = ensure().library;
-  if (!languages.some((l) => l.code === code)) return null;
+  const target = languages.find((l) => l.code === code);
+  if (!target) return null;
+  if (target.isSystem || code === 'general') throw new Error('Không thể xóa kệ hệ thống "Chung".');
   if (languages.length <= 1) throw new Error('Phải giữ lại ít nhất 1 kệ ngôn ngữ.');
 
-  const removedWords = getWords(code).length;
+  const movedOrRemovedWords = getWords(code).length;
   const removedSources = getSources(code).length;
-  const removed = removeCards((c) => c.lang === code);
+  let removed = [];
+
+  if (deleteCards) {
+    removed = removeCards((c) => c.lang === code);
+  } else {
+    ensureShelf('general');
+    state.cards.forEach((c) => {
+      if (c.lang === code) {
+        c.lang = 'general';
+        c.updatedAt = Date.now();
+      }
+    });
+  }
+
   state.library.languages = languages.filter((l) => l.code !== code);
   state.library.sources = state.library.sources.filter((s) => s.lang !== code);
   state.profile.languages = state.profile.languages.filter((c) => c !== code);
   const { settings } = state.library;
   if (settings.activeLang === code) settings.activeLang = state.library.languages[0].code;
   finishDelete(removed);
-  return { activeLang: settings.activeLang, removedWords, removedSources };
+  emit('noteka:language-changed', { lang: settings.activeLang });
+  return {
+    activeLang: settings.activeLang,
+    removedWords: deleteCards ? movedOrRemovedWords : 0,
+    movedWords: deleteCards ? 0 : movedOrRemovedWords,
+    removedSources
+  };
 }
 
 export function getLangStats(lang) {
@@ -1281,7 +2034,9 @@ export function getLangStats(lang) {
 export function resetCardProgress(wordId, senseId) {
   const card = cardOfSense(wordId, senseId);
   if (!card) return null;
+  card.level = 0;
   card.box = 1;
+  card.dueDate = null;
   card.dueAt = Date.now();
   card.lastReviewedDate = null;
   card.ext.lastReviewedAt = Date.now();
