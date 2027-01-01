@@ -3,10 +3,11 @@ export const DEV_BYPASS_AUTH = false; // Giữ false khi deploy lên GitHub Page
 
 // DÁN LẠI 4 DÒNG CONFIG THẬT CỦA BỒ VÀO ĐÂY:
 const FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  appId: ''
+ const FIREBASE_CONFIG = {
+ apiKey: 'AIzaSyDIbCrDZDGgpIUYGe2JsXtETZm2n0CWYj4',
+  authDomain: 'noteka-world.firebaseapp.com',
+  projectId: 'noteka-world',
+  appId: '1:618918903411:web:893e8d3457a707f3df3406'
 };
 
 // Firestore Rules đi kèm (dán vào Console, document ID là email viết thường):
