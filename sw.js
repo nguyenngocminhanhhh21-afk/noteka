@@ -1,5 +1,5 @@
-// NOTEKA — Service Worker (Offline Cache · v0.1.1)
-const CACHE_NAME = 'noteka-v0.1.1';
+// NOTEKA — Service Worker (Offline Cache · v1.5.0)
+const CACHE_NAME = 'noteka-v1.5.0';
 
 const APP_SHELL = [
   './',
@@ -10,23 +10,50 @@ const APP_SHELL = [
   './icon-512.png?v=1',
   './apple-touch-icon.png',
   './favicon-32.png',
-'./js/app.bundle.js'
+  './js/logic.js',
+  './js/auth.js',
+  './js/media.js',
+  './js/store.js',
+  './js/parser.js',
+  './js/lookup.js',
+  './js/theme.js',
+  './js/feed.js',
+  './js/app.js'
 ];
+
+const CACHEABLE_CDN_ORIGINS = new Set([
+  'https://www.gstatic.com',
+  'https://fonts.googleapis.com',
+  'https://fonts.gstatic.com'
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL.map((path) =>
+          fetch(new Request(path, { cache: 'reload' }))
+            .then((res) => (res && res.ok ? cache.put(path, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
-  self.skipWaiting();
+  // Không gọi skipWaiting() tự động — chờ người dùng bấm thanh "Chạm để tải lại"
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -34,6 +61,24 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Cache SDK Firebase & Font để hoạt động trơn tru khi bật chế độ máy bay
+  if (CACHEABLE_CDN_ORIGINS.has(url.origin)) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   const isAsset = /\.(?:png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(url.pathname);
