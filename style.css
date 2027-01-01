@@ -1,270 +1,999 @@
-<!DOCTYPE html>
-<html lang="vi" data-theme="y2k-pastel">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#FFF1F6">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="NOTEKA">
-  <title>NOTEKA's World</title>
-  <script>
-    (function () {
-      var colors = {
-        'y2k-pastel': '#FFF1F6',
-        'matcha-pixel': '#F6F1E3',
-        'midnight-ink': '#12131C',
-        'pocket-paper': '#E9E7DA',
-        'arcade-secret': '#0B0B10'
-      };
-      var t = 'y2k-pastel';
-      try {
-        var saved = localStorage.getItem('noteka_theme');
-        if (saved && colors[saved]) t = saved;
-      } catch (e) {}
-      document.documentElement.dataset.theme = t;
-      var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', colors[t]);
-    })();
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&family=VT323&display=swap">
-  <link rel="manifest" href="./manifest.json">
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./style.css">
-</head>
-<body>
-  <section id="auth-gate" class="window-card" aria-labelledby="auth-title">
-    <h1 id="auth-title">NOTEKA's World</h1>
-    <p>Sổ từ vựng riêng, chỉ dành cho người được mời.</p>
-    <button type="button" id="btn-google-signin">Đăng nhập bằng Google</button>
-    <p id="auth-status" role="status" aria-live="polite">Đang kiểm tra phiên đăng nhập…</p>
-  </section>
+/* NOTEKA's World · v1.5 · Multi-Theme Pixel Stationery & 60fps Motion */
 
-  <aside id="sw-update-banner" class="notice-bar is-update" role="status" aria-live="polite" hidden>
-    <p>NOTEKA vừa có bản mới.</p>
-    <button type="button" id="btn-sw-reload">Chạm để tải lại</button>
-  </aside>
+/* ===== 1. Token 5 bộ Theme (WCAG AA) & Hệ Motion lõi ===== */
+:root,
+html[data-theme="y2k-pastel"] {
+  --bg: #FFF1F6;
+  --surface: #FFFFFF;
+  --surface-alt: #FAF0F5;
+  --track: #F2DFEA;
+  --text: #3A1D2E;
+  --muted: #7A5268;
+  --accent: #C2286B;
+  --on-accent: #FFFFFF;
+  --accent-soft: #FFE0EE;
+  --border: #E5C8D8;
+  --border-strong: #D4ABC2;
+  --veil: rgba(255, 224, 238, 0.92);
+  --nav-glass: rgba(255, 241, 246, 0.84);
+  --backdrop: rgba(58, 29, 46, 0.42);
+  --aura-1: #FADCFE;
+  --aura-2: #C7F3F6;
+  --aura-3: #E6D6FF;
+  --good: #1F6B4E;
+  --good-soft: #D8F3E7;
+  --warn: #8A5D0A;
+  --warn-soft: #FCF5BF;
+  --danger: #B02A4A;
+  --danger-soft: #FFD9E7;
+  --info-soft: #D9EEFF;
+  --warm-term: #8C5328;
+  --shadow: 0 3px 0 rgba(194, 40, 107, 0.14), 0 8px 22px rgba(58, 29, 46, 0.08);
+  color-scheme: light;
+}
 
-  <aside id="pwa-safari-banner" class="notice-bar" hidden>
-    <p>iPhone: xuất Backup → bấm <strong>Chia sẻ</strong> → <strong>Thêm vào MH chính</strong> → nhập lại Backup để giữ sổ bền hơn.</p>
-    <button type="button" id="btn-pwa-dismiss" class="btn-dismiss" aria-label="Đóng nhắc nhở">✕</button>
-  </aside>
+html[data-theme="matcha-pixel"] {
+  --bg: #F6F1E3;
+  --surface: #FFFDF5;
+  --surface-alt: #EFE9D6;
+  --track: #E5DEC8;
+  --text: #3B2A1E;
+  --muted: #6E5A48;
+  --accent: #4F6F2E;
+  --on-accent: #FFFFFF;
+  --accent-soft: #E1EED3;
+  --border: #D9D0B8;
+  --border-strong: #C2B699;
+  --veil: rgba(225, 238, 211, 0.92);
+  --nav-glass: rgba(246, 241, 227, 0.86);
+  --backdrop: rgba(59, 42, 30, 0.42);
+  --aura-1: #DCEAC8;
+  --aura-2: #F4E9C9;
+  --aura-3: #E5F0DC;
+  --good: #2C6639;
+  --good-soft: #DCF0DE;
+  --warn: #875C10;
+  --warn-soft: #F7ECC2;
+  --danger: #A63434;
+  --danger-soft: #F7DADA;
+  --info-soft: #DCEBE7;
+  --warm-term: #7A4F2B;
+  --shadow: 0 3px 0 rgba(79, 111, 46, 0.15), 0 8px 20px rgba(59, 42, 30, 0.07);
+  color-scheme: light;
+}
 
-  <div id="storage-warning" class="notice-bar is-warning" role="alert" hidden>
-    Trình duyệt đang không lưu được dữ liệu. Hãy sao lưu trước khi đóng trang.
-  </div>
+html[data-theme="midnight-ink"] {
+  --bg: #12131C;
+  --surface: #1C1E2B;
+  --surface-alt: #25283A;
+  --track: #2E3248;
+  --text: #ECEBF5;
+  --muted: #A7A5C0;
+  --accent: #B8A6FF;
+  --on-accent: #171230;
+  --accent-soft: #2E284D;
+  --border: #32364E;
+  --border-strong: #4A5070;
+  --veil: rgba(46, 40, 77, 0.92);
+  --nav-glass: rgba(18, 19, 28, 0.84);
+  --backdrop: rgba(6, 7, 12, 0.68);
+  --aura-1: rgba(184, 166, 255, 0.16);
+  --aura-2: rgba(102, 204, 214, 0.12);
+  --aura-3: rgba(143, 122, 214, 0.14);
+  --good: #7BE0B2;
+  --good-soft: #1B362B;
+  --warn: #F4CE74;
+  --warn-soft: #372D18;
+  --danger: #FF8AA4;
+  --danger-soft: #3F1E2A;
+  --info-soft: #1E2C42;
+  --warm-term: #E4B98A;
+  --shadow: 0 3px 0 rgba(0, 0, 0, 0.36), 0 10px 24px rgba(0, 0, 0, 0.32);
+  color-scheme: dark;
+}
 
-  <div id="app-shell" data-active-tab="feed" hidden>
-    <header id="top-bar" class="window-bar">
-      <div class="window-dots" aria-hidden="true">
-        <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
-      </div>
-      <h1 class="window-title">NOTEKA's World</h1>
+html[data-theme="pocket-paper"] {
+  --bg: #E9E7DA;
+  --surface: #F4F2E6;
+  --surface-alt: #DFDDD0;
+  --track: #D4D1C2;
+  --text: #22261F;
+  --muted: #54594C;
+  --accent: #34493A;
+  --on-accent: #FFFFFF;
+  --accent-soft: #D7E2D9;
+  --border: #C5C2B2;
+  --border-strong: #9E9B89;
+  --veil: rgba(215, 226, 217, 0.94);
+  --nav-glass: rgba(233, 231, 218, 0.88);
+  --backdrop: rgba(34, 38, 31, 0.48);
+  --aura-1: rgba(52, 73, 58, 0.06);
+  --aura-2: rgba(132, 148, 122, 0.08);
+  --aura-3: rgba(180, 175, 152, 0.12);
+  --good: #255737;
+  --good-soft: #D4E4D8;
+  --warn: #735412;
+  --warn-soft: #ECE3C3;
+  --danger: #962E3B;
+  --danger-soft: #ECD5D8;
+  --info-soft: #D8E1E4;
+  --warm-term: #614829;
+  --shadow: 0 2px 0 rgba(34, 38, 31, 0.16);
+  color-scheme: light;
+}
 
-      <div id="theme-switcher" class="theme-switcher" role="group" aria-label="Đổi giao diện màu">
-        <button type="button" class="theme-chip" data-theme-pick="y2k-pastel" aria-pressed="false" title="Y2K Pastel">
-          <span class="theme-swatch" data-swatch="y2k-pastel" aria-hidden="true"></span><span>Pastel</span>
-        </button>
-        <button type="button" class="theme-chip" data-theme-pick="matcha-pixel" aria-pressed="false" title="Matcha Pixel">
-          <span class="theme-swatch" data-swatch="matcha-pixel" aria-hidden="true"></span><span>Matcha</span>
-        </button>
-        <button type="button" class="theme-chip" data-theme-pick="midnight-ink" aria-pressed="false" title="Midnight Ink">
-          <span class="theme-swatch" data-swatch="midnight-ink" aria-hidden="true"></span><span>Đêm</span>
-        </button>
-        <button type="button" class="theme-chip" data-theme-pick="pocket-paper" aria-pressed="false" title="Pocket Paper">
-          <span class="theme-swatch" data-swatch="pocket-paper" aria-hidden="true"></span><span>Giấy</span>
-        </button>
-        <button type="button" class="theme-chip" data-theme-pick="arcade-secret" aria-pressed="false" title="Arcade Secret (Chuỗi 5 ngày hoặc 100 từ)">
-          <span class="theme-swatch" data-swatch="arcade-secret" aria-hidden="true"></span><span>Arcade</span>
-        </button>
-      </div>
+html[data-theme="arcade-secret"] {
+  --bg: #0B0B10;
+  --surface: #16161F;
+  --surface-alt: #1F1F2E;
+  --track: #2B2B3F;
+  --text: #F5F5F0;
+  --muted: #A8A8B8;
+  --accent: #FFD23F;
+  --on-accent: #1A1400;
+  --accent-soft: #332B10;
+  --border: #36364D;
+  --border-strong: #FFD23F;
+  --veil: rgba(43, 43, 63, 0.94);
+  --nav-glass: rgba(11, 11, 16, 0.88);
+  --backdrop: rgba(0, 0, 0, 0.76);
+  --aura-1: rgba(255, 210, 63, 0.12);
+  --aura-2: rgba(74, 222, 222, 0.11);
+  --aura-3: rgba(255, 92, 168, 0.11);
+  --good: #5CE6A0;
+  --good-soft: #133122;
+  --warn: #FFD23F;
+  --warn-soft: #332B10;
+  --danger: #FF6B8A;
+  --danger-soft: #3B1622;
+  --info-soft: #17273C;
+  --warm-term: #FFE07D;
+  --shadow: 0 3px 0 rgba(255, 210, 63, 0.25), 0 10px 26px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
 
-      <dl class="top-stats">
-        <div class="top-stat"><dt>TODAY</dt><dd id="stat-today" class="pixel-num">0</dd></div>
-        <div class="top-stat"><dt>TOTAL</dt><dd id="stat-total" class="pixel-num">0</dd></div>
-        <div class="top-stat"><dt>Streak</dt><dd id="stat-streak" class="pixel-num">0</dd></div>
-        <div class="top-stat"><dt>Mực nạp</dt><dd id="stat-ink" class="pixel-num">0%</dd></div>
-      </dl>
-      <button type="button" id="btn-open-data" class="btn-window" aria-haspopup="dialog">Quăng File / Sao lưu</button>
-    </header>
+/* Ánh xạ tương thích ngược cho toàn bộ class v1.0 */
+:root {
+  --paper: var(--bg);
+  --paper-alt: var(--surface-alt);
+  --ink: var(--text);
+  --ink-soft: var(--muted);
+  --ink-muted: var(--muted);
+  --line: var(--border);
+  --line-strong: var(--border-strong);
+  --accent-ink: var(--accent);
+  --blush: var(--danger-soft);
+  --blush-line: var(--border-strong);
+  --blush-ink: var(--danger);
+  --sky: var(--info-soft);
+  --butter: var(--warn-soft);
+  --mint: var(--good-soft);
+  --mint-line: var(--good);
+  --aura-pink: var(--aura-1);
+  --aura-ice: var(--aura-2);
+  --aura-lavender: var(--aura-3);
 
-    <div class="shell-grid">
-      <aside id="col-left" class="shell-col">
-        <div id="miniroom-slot" class="window-card">
-          <p class="slot-placeholder">Góc Pet Pixel sẽ lên sóng ở Sprint 2–3.</p>
-        </div>
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-jp: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  --font-pixel: "VT323", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-        <section id="pro5-card" class="profile-card window-card" aria-label="Hồ sơ">
-          <p id="profile-name" class="profile-name">Bạn</p>
-          <p id="profile-handle" class="profile-handle"></p>
-          <p id="profile-status" class="profile-status">Hôm nay chưa ôn từ nào.</p>
-          <p class="profile-local-note">Dữ liệu lưu trực tiếp trên thiết bị này.</p>
-        </section>
+  --radius: 16px;
+  --radius-sm: 10px;
+  --nav-h: 62px;
 
-        <nav class="side-menu window-card" aria-label="Menu phụ">
-          <button type="button" class="side-link" data-nav="feed">Bảng tin</button>
-          <button type="button" class="side-link" data-nav="lookup">Tra từ</button>
-          <button type="button" class="side-link" data-nav="vault">Tủ Leitner và Sổ tem</button>
-          <button type="button" class="side-link" id="btn-signout">Đăng xuất</button>
-        </nav>
+  /* Ngữ pháp chuyển động 60fps */
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --t-press: 80ms;
+  --t-fast: 160ms;
+  --t-mid: 240ms;
+}
 
-        <section class="update-log window-card">
-          <h2 class="panel-title">Nhật ký</h2>
-          <ul id="update-log-list"></ul>
-        </section>
-      </aside>
+/* ===== 2. Nền, typography & reset ===== */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  font: 15px/1.5 var(--font);
+  color: var(--text);
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--border) 1.1px, transparent 1.3px);
+  background-size: 20px 20px;
+  transition: background-color var(--t-mid) ease, color var(--t-fast) ease;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: -20%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 24% 28%, var(--aura-1), transparent 34%),
+    radial-gradient(circle at 76% 24%, var(--aura-2), transparent 32%),
+    radial-gradient(circle at 56% 76%, var(--aura-3), transparent 36%);
+  opacity: 0.65;
+  animation: aura-drift 26s ease-in-out infinite alternate;
+}
+html[data-theme="pocket-paper"] body::before { opacity: 0.25; animation: none; }
+html[data-theme="arcade-secret"] .window-card,
+html[data-theme="arcade-secret"] .feed-card { border-radius: 8px; }
 
-      <main id="col-center" class="shell-col">
-        <form id="search-form" class="search-bar" role="search">
-          <input type="search" id="search-input" placeholder="Tìm trong tủ…" aria-label="Tìm trong tủ" autocomplete="off">
-          <select id="lang-select" aria-label="Chọn kệ ngôn ngữ">
-            <option value="all">Tất cả kệ</option>
-            <option value="en">🇬🇧 English</option>
-            <option value="jp">🇯🇵 日本語</option>
-            <option value="fr">🇫🇷 Français</option>
-            <option value="ko">🇰🇷 한국어</option>
-            <option value="general">🗂️ Chung</option>
-          </select>
-          <button type="button" id="btn-add-lang" class="btn-add-lang" aria-haspopup="dialog" title="Quản lý & thêm kệ ngôn ngữ">+ Kệ</button>
-        </form>
-        <nav id="stories-bar" aria-label="Chủ đề"></nav>
-        <div id="feed-list"></div>
-        <section id="boss-slot" class="window-card" hidden>
-          <p class="slot-placeholder">Đấu trùm sẽ mở ở bản sau.</p>
-        </section>
-      </main>
+@keyframes aura-drift {
+  from { transform: translate3d(-3%, -2%, 0) scale(1); }
+  to { transform: translate3d(3%, 3%, 0) scale(1.06); }
+}
 
-      <aside id="col-right" class="shell-col">
-        <section id="lookup-box" class="window-card">
-          <h2 class="panel-title">Tra từ mới</h2>
-          <form id="lookup-form" class="lookup-form">
-            <input type="text" id="lookup-query" placeholder="Nhập từ cần tra" aria-label="Từ cần tra" autocomplete="off" autocapitalize="off" required>
-            <select id="lookup-lang" aria-label="Ngôn ngữ của từ">
-              <option value="en">EN</option>
-              <option value="jp">JP</option>
-              <option value="fr">FR</option>
-              <option value="ko">KO</option>
-              <option value="general">CHUNG</option>
-            </select>
-            <button type="submit" id="btn-lookup">Tra</button>
-          </form>
-          <p id="lookup-status" role="status" aria-live="polite"></p>
-          <form id="lookup-edit-form" class="lookup-form">
-            <label>Từ <input type="text" id="lookup-word" name="word" required></label>
-            <label>Phiên âm <input type="text" id="lookup-phonetic" name="phonetic"></label>
-            <label>Nghĩa tiếng Việt <textarea id="lookup-meaning" name="meaning" rows="2" required></textarea></label>
-            <label>Câu ví dụ <textarea id="lookup-example" name="example" rows="2"></textarea></label>
-            <label>Chủ đề <input type="text" id="lookup-topic" name="topic" placeholder="Chưa phân loại"></label>
-            <div class="form-actions">
-              <button type="button" id="btn-lookup-play">🔊 Nghe</button>
-              <button type="submit" id="btn-lookup-save">Nạp vào tủ</button>
-            </div>
-          </form>
-          <ul id="related-words" class="chip-list" aria-label="Từ liên quan"></ul>
-        </section>
+h1, h2, h3, p, dl, dd, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
 
-        <section id="leitner-stats" class="window-card">
-          <h2 class="panel-title">Tủ Leitner</h2>
-          <dl class="box-list">
-            <div class="box-item"><dt>Ngăn 1 · 1 ngày</dt><dd data-box-count="1" class="pixel-num">0</dd></div>
-            <div class="box-item"><dt>Ngăn 2 · 3 ngày</dt><dd data-box-count="2" class="pixel-num">0</dd></div>
-            <div class="box-item"><dt>Ngăn 3 · 7 ngày</dt><dd data-box-count="3" class="pixel-num">0</dd></div>
-            <div class="box-item"><dt>Ngăn 4 · 14 ngày</dt><dd data-box-count="4" class="pixel-num">0</dd></div>
-          </dl>
-        </section>
+/* Font pixel chỉ dùng cho số/Xu/nhãn ngắn Latin; tiếng Nhật dùng Noto Sans JP + ruby */
+.pixel-num {
+  font-family: var(--font-pixel);
+  font-size: 1.35em;
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+:lang(ja) {
+  font-family: var(--font-jp);
+}
+ruby {
+  ruby-position: over;
+  line-height: 2;
+}
+rt {
+  font-size: max(10px, 0.52em);
+  font-weight: 500;
+  color: var(--muted);
+}
 
-        <section class="stamp-book window-card">
-          <h2 class="panel-title">Sổ tem</h2>
-          <div id="stamp-book-grid"></div>
-        </section>
-      </aside>
-    </div>
+#miniroom-slot img, #miniroom-slot canvas,
+#boss-slot img, #boss-slot canvas,
+.pixel-sprite { image-rendering: pixelated; }
 
-    <nav id="mobile-bottom-nav" aria-label="Điều hướng chính">
-      <button type="button" data-tab="feed" aria-current="page">Bảng tin</button>
-      <button type="button" data-tab="lookup">Tra từ</button>
-      <button type="button" data-tab="vault">Tủ từ</button>
-      <button type="button" data-tab="boss">Đấu trùm</button>
-      <button type="button" data-tab="me">Tôi</button>
-    </nav>
-  </div>
+/* ===== 3. Điều khiển chung & Phản hồi lực nhấn (Tactile Press) ===== */
+button, input, select, textarea { font: inherit; color: var(--text); }
+input, select, textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  font-size: 16px; /* bắt buộc >= 16px để chặn iOS Safari tự zoom */
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+textarea { resize: vertical; line-height: 1.45; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+input[type="checkbox"], input[type="radio"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+input[type="file"] { padding: 6px; border-style: dashed; font-size: 16px; }
+input[type="file"]::file-selector-button {
+  min-height: 30px;
+  margin-right: 10px;
+  padding: 4px 10px;
+  font: 600 13px var(--font);
+  color: var(--text);
+  background: var(--track);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
 
-  <dialog id="data-modal" class="window-card bottom-sheet" aria-labelledby="data-title">
-    <form method="dialog" class="modal-head">
-      <h2 id="data-title" class="panel-title">Quăng File / Sao lưu</h2>
-      <button type="submit" class="btn-dismiss" aria-label="Đóng">✕</button>
-    </form>
+button {
+  min-height: 44px;
+  padding: 8px 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 0 var(--border);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--t-press) var(--ease-spring),
+    background-color var(--t-fast) ease,
+    border-color var(--t-fast) ease,
+    opacity var(--t-fast) ease;
+}
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+button:disabled { opacity: 0.48; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) {
+  button:hover:not(:disabled) { border-color: var(--accent); }
+}
 
-    <section class="modal-section">
-      <h3>Quăng File</h3>
-      <button type="button" id="btn-copy-ai-prompt">Chép câu lệnh cho AI</button>
-      <label>Tên nguồn <input type="text" id="import-source-name" placeholder="VD: Bài 3 — Kinh tế"></label>
-      <label>Chọn file <input type="file" id="import-file" accept=".json,.txt,.csv,.md"></label>
-      <label>Hoặc dán nội dung <textarea id="import-text" rows="5" spellcheck="false"></textarea></label>
-      <button type="button" id="btn-analyze-import">Soi trùng</button>
-      <div id="import-review"></div>
-      <button type="button" id="btn-commit-import" hidden>Nạp các từ đã chọn</button>
-    </section>
+#btn-google-signin, #btn-lookup, #btn-lookup-save, #btn-commit-import,
+#btn-save-lang, #btn-sw-reload, .btn-save-note, .btn-show-all {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 2px 0 var(--border-strong);
+}
 
-    <section class="modal-section">
-      <h3>Sao lưu và khôi phục</h3>
-      <button type="button" id="btn-export-backup">Tải bản sao lưu đầy đủ</button>
-      <label>Khôi phục từ file <input type="file" id="restore-file" accept=".json,application/json"></label>
-      <p class="modal-hint">Khôi phục sẽ thay toàn bộ tủ hiện tại.</p>
-    </section>
+/* ===== 4. Khung cửa sổ, cổng đăng nhập, thanh nhắc ===== */
+.window-card {
+  padding: 14px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.panel-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 15px; }
+.panel-title::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+}
+.slot-placeholder { padding: 14px 6px; color: var(--muted); font-size: 13px; text-align: center; }
 
-    <p id="data-status" role="status" aria-live="polite"></p>
-  </dialog>
+#auth-gate {
+  position: relative;
+  overflow: hidden;
+  width: min(400px, calc(100% - 32px));
+  margin: max(24px, 14vh) auto 24px;
+  padding: 62px 24px 24px;
+  text-align: center;
+}
+#auth-gate::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36px;
+  background:
+    radial-gradient(circle at 18px 18px, var(--danger) 5px, transparent 6px),
+    radial-gradient(circle at 36px 18px, var(--warn) 5px, transparent 6px),
+    radial-gradient(circle at 54px 18px, var(--good) 5px, transparent 6px),
+    var(--accent-soft);
+  border-bottom: 1.5px solid var(--border-strong);
+}
+#auth-title { margin-bottom: 6px; font-size: 24px; color: var(--accent); }
+#btn-google-signin { width: 100%; margin: 20px 0 10px; }
+#auth-status { min-height: 1.5em; font-size: 13px; color: var(--muted); }
 
-  <dialog id="lang-modal" class="window-card bottom-sheet" aria-labelledby="lang-modal-title">
-    <form method="dialog" class="modal-head">
-      <h2 id="lang-modal-title" class="panel-title">Kệ ngôn ngữ & Chủ đề</h2>
-      <button type="submit" class="btn-dismiss" aria-label="Đóng">✕</button>
-    </form>
+.notice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(1248px, calc(100% - 24px));
+  margin: 10px auto;
+  padding: 8px 10px 8px 14px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--info-soft);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.notice-bar p { flex: 1; }
+.notice-bar.is-warning {
+  padding: 12px 14px;
+  color: var(--danger);
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  font-weight: 600;
+}
+.notice-bar.is-update {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.btn-dismiss { flex: none; width: 44px; padding: 0; }
 
-    <form id="custom-lang-form" class="modal-section">
-      <h3>Thêm kệ mới</h3>
-      <div class="lang-form-row">
-        <label class="lang-emoji-field">Icon
-          <input type="text" id="new-lang-emoji" value="🏷️" maxlength="6" autocomplete="off">
-        </label>
-        <label class="lang-name-field">Tên kệ (tối đa 20 ký tự)
-          <input type="text" id="new-lang-name" placeholder="VD: Tâm lý học, Tiếng Đức..." maxlength="20" required autocomplete="off">
-        </label>
-      </div>
-      <div class="lang-form-row">
-        <label>Mã kệ (viết liền)
-          <input type="text" id="new-lang-code" placeholder="VD: psy, de, slang" maxlength="12" autocomplete="off" autocapitalize="off">
-        </label>
-        <label>Mã giọng đọc (tùy chọn)
-          <input type="text" id="new-lang-speech" placeholder="VD: en-US, de-DE" maxlength="12" autocomplete="off">
-        </label>
-      </div>
-      <label class="checkbox-inline">
-        <input type="checkbox" id="new-lang-lookup">
-        <span>Bật tự động tra từ điển (chỉ dùng cho ngoại ngữ phổ biến)</span>
-      </label>
-      <button type="submit" id="btn-save-lang">Tạo kệ mới</button>
-    </form>
+/* ===== 5. Khung ứng dụng, thanh đầu kính mờ & Bộ đổi 5 Theme ===== */
+#app-shell { max-width: 1280px; margin: 0 auto; padding: 16px; }
+#top-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 25;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  background: linear-gradient(100deg, var(--accent-soft), var(--surface) 55%, var(--surface-alt));
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: transform var(--t-fast) var(--ease-snappy), background-color var(--t-fast) ease;
+}
+#top-bar.is-scrolled {
+  background: var(--nav-glass);
+  -webkit-backdrop-filter: blur(10px) saturate(1.25);
+  backdrop-filter: blur(10px) saturate(1.25);
+}
+.window-dots { display: flex; gap: 6px; }
+.window-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); opacity: 0.72; }
+.window-dot:nth-child(2) { background: var(--warn); }
+.window-dot:nth-child(3) { background: var(--good); }
+.window-title { flex: 1; font-size: 18px; white-space: nowrap; }
 
-    <section class="modal-section">
-      <h3>Các kệ hiện có</h3>
-      <p class="modal-hint-soft">Xóa kệ sẽ chuyển toàn bộ từ sang kệ <strong>Chung</strong>, không làm mất từ.</p>
-      <ul id="custom-lang-list" class="lang-manage-list"></ul>
-    </section>
+.theme-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  max-width: 100%;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.theme-switcher::-webkit-scrollbar { display: none; }
+.theme-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  box-shadow: none;
+}
+.theme-chip[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.theme-chip.is-locked {
+  opacity: 0.58;
+  border-style: dashed;
+}
+.theme-chip.is-locked::after {
+  content: "🔒";
+  font-size: 11px;
+}
+.theme-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(128, 128, 128, 0.35);
+}
+.theme-swatch[data-swatch="y2k-pastel"] { background: linear-gradient(135deg, #FFF1F6 50%, #C2286B 50%); }
+.theme-swatch[data-swatch="matcha-pixel"] { background: linear-gradient(135deg, #F6F1E3 50%, #4F6F2E 50%); }
+.theme-swatch[data-swatch="midnight-ink"] { background: linear-gradient(135deg, #12131C 50%, #B8A6FF 50%); }
+.theme-swatch[data-swatch="pocket-paper"] { background: linear-gradient(135deg, #E9E7DA 50%, #34493A 50%); }
+.theme-swatch[data-swatch="arcade-secret"] { background: linear-gradient(135deg, #0B0B10 50%, #FFD23F 50%); }
 
-    <p id="lang-modal-status" role="status" aria-live="polite"></p>
-  </dialog>
+.top-stats { display: flex; gap: 6px; }
+.top-stat {
+  min-width: 66px;
+  padding: 4px 8px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.top-stat dt { font: 10px var(--mono); text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.top-stat dd { font-weight: 700; color: var(--accent); }
+.btn-window { font-size: 13px; background: var(--warn-soft); color: var(--text); }
+.shell-grid { display: grid; gap: 16px; align-items: start; }
+.shell-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
-  <div id="undo-toast" role="status" aria-live="polite" hidden></div>
+/* ===== 6. Cột trái ===== */
+.profile-card { text-align: center; background: linear-gradient(var(--accent-soft), var(--surface) 70%); }
+.profile-name { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.profile-handle { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.profile-status { margin-top: 8px; padding: 6px 8px; font-size: 13px; background: var(--surface-alt); border-radius: 9px; }
+.profile-local-note { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.side-menu { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.side-link { text-align: left; border-color: transparent; box-shadow: none; }
+.side-link::before { content: "✦ "; color: var(--accent); }
+.side-link[aria-current="page"], .side-link.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+#btn-signout { color: var(--danger); }
+#update-log-list { max-height: 220px; overflow-y: auto; font-size: 13px; color: var(--muted); }
+#update-log-list li { padding: 6px 0; border-bottom: 1px dashed var(--border); }
 
-  <noscript>NOTEKA cần bật JavaScript để chạy.</noscript>
-  <script type="module" src="./js/theme.js"></script>
-  <script type="module" src="./js/app.js"></script>
-</body>
-</html>
+/* ===== 7. Tìm kiếm, Ngôn ngữ & Stories ===== */
+.search-bar { display: flex; gap: 8px; align-items: stretch; }
+.search-bar input { flex: 1; }
+.search-bar select { flex: none; width: auto; max-width: 36%; }
+.btn-add-lang {
+  flex: none;
+  padding-inline: 12px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+#stories-bar {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 4px 6px;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+#stories-bar::-webkit-scrollbar { display: none; }
+.story-pill {
+  flex: none;
+  padding-inline: 18px;
+  white-space: nowrap;
+  border-radius: 999px;
+  scroll-snap-align: start;
+}
+.story-pill.is-active {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 2px 0 var(--border-strong);
+}
+
+/* ===== 8. Feed & Vocab Post (sẵn sàng cho Sprint 2) ===== */
+#feed-list { display: flex; flex-direction: column; gap: 14px; }
+.feed-card,
+.vocab-post {
+  position: relative;
+  padding: 18px 16px 14px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  touch-action: manipulation;
+  transition: opacity var(--t-mid) ease, transform var(--t-fast) var(--ease-snappy);
+}
+.vocab-post { -webkit-user-select: none; user-select: none; }
+.vocab-post input, .vocab-post textarea { -webkit-user-select: text; user-select: text; }
+
+/* Mở nghĩa Spoiler mượt 0fr -> 1fr (chỉ chạy trên từng thẻ, không animate blur) */
+.spoiler {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--t-mid) var(--ease-snappy);
+}
+.spoiler > * { overflow: hidden; min-height: 0; }
+.vocab-post.is-open .spoiler { grid-template-rows: 1fr; }
+.veil {
+  transition: opacity var(--t-fast) ease;
+}
+.vocab-post.is-open .veil {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Stagger entrance cho tối đa 6 thẻ đầu tiên */
+@keyframes card-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.is-stagger-in {
+  animation: card-enter var(--t-mid) var(--ease-snappy) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 5) * 35ms);
+}
+
+/* Hiệu ứng nảy tim pixel khi double-tap */
+@keyframes pop-spring {
+  0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0; }
+  45% { transform: translate(-50%, -50%) scale(1.24); opacity: 1; }
+  100% { transform: translate(-50%, -75%) scale(1); opacity: 0; }
+}
+.tap-heart {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  font-size: 32px;
+  color: var(--accent);
+  animation: pop-spring 460ms var(--ease-spring) forwards;
+}
+
+.feed-card.is-starter { padding-left: 34px; border-color: var(--accent); }
+.feed-card.is-starter::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 7px;
+  width: 14px;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--surface-alt) 4px, var(--accent) 5px, transparent 6px) 0 0 / 14px 26px repeat-y;
+}
+.feed-card.is-memory { background: var(--warn-soft); border-color: var(--warn); }
+.feed-card.is-done { opacity: 0.64; }
+.feed-card.is-dogeared::after {
+  content: "";
+  position: absolute;
+  top: -1.5px;
+  right: -1.5px;
+  pointer-events: none;
+  border-style: solid;
+  border-width: 0 26px 26px 0;
+  border-color: transparent var(--bg) var(--accent) transparent;
+  border-top-right-radius: var(--radius);
+}
+.card-badge {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 10px;
+  font: 700 12px var(--mono);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+}
+.is-memory .card-badge { color: var(--warn); background: var(--surface); }
+.card-head { display: flex; align-items: flex-start; gap: 10px; }
+.card-titles { flex: 1; min-width: 0; }
+.card-word { font-size: clamp(24px, 5vw, 34px); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.card-phonetic { font: 13px var(--mono); color: var(--warm-term); overflow-wrap: anywhere; }
+.btn-play-tts { flex: none; width: 44px; padding: 0; background: var(--info-soft); border-radius: 50%; }
+.card-meta { margin-top: 8px; font: 12px var(--mono); color: var(--muted); }
+.card-example {
+  margin-top: 8px;
+  padding-left: 10px;
+  font-size: 15px;
+  font-style: italic;
+  color: var(--muted);
+  border-left: 3px solid var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+.btn-reveal-meaning {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  background: var(--surface-alt);
+  border-style: dashed;
+  box-shadow: none;
+}
+.card-meaning {
+  margin-top: 12px;
+  padding: 10px 12px;
+  font-size: 18px;
+  font-weight: 600;
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.card-meaning.is-hidden { display: none; }
+.card-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; margin-top: 12px; }
+.card-actions button { padding-inline: 8px; font-size: 14px; }
+.btn-heart-up { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+.btn-again { background: var(--info-soft); color: var(--text); }
+.btn-note { background: var(--warn-soft); color: var(--text); }
+.btn-dogear[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.card-hint { min-height: 1.4em; margin-top: 6px; font-size: 13px; color: var(--warn); text-align: center; }
+.card-note-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 14px 10px 10px;
+  background: var(--warn-soft);
+  border-radius: 6px 6px 14px 6px;
+  border: 1px solid var(--border);
+}
+.card-note-input {
+  min-height: 104px;
+  line-height: 26px;
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+.btn-save-note { align-self: flex-end; }
+
+/* ===== 9. Khung tem ===== */
+.card-stamp-slot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: 64px;
+  height: 64px;
+  padding: 4px;
+  background: var(--surface-alt);
+  border: 2px dashed var(--border-strong);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.stamp-placeholder { font: 11px var(--mono); color: var(--muted); }
+.card-stamp-img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 5px; }
+#stamp-book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 10px; }
+.stamp-item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; border-radius: 10px; }
+.stamp-item .card-stamp-slot { width: 100%; height: auto; aspect-ratio: 1; }
+.stamp-word { max-width: 100%; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.stamp-empty {
+  grid-column: 1 / -1;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* ===== 10. Mini Poll & trạng thái Feed ===== */
+.poll-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--surface-alt);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+}
+.poll-question { margin-bottom: 4px; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.poll-option { text-align: left; overflow-wrap: anywhere; }
+.poll-option:disabled { opacity: 0.72; }
+.poll-option.is-correct { opacity: 1; color: var(--good); background: var(--good-soft); border-color: var(--good); }
+.poll-option.is-wrong { opacity: 1; color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+.poll-option.is-correct::after { content: "  ✓"; }
+.poll-option.is-wrong::after { content: "  ✕"; }
+.poll-real-stat { font: 12px var(--mono); color: var(--muted); text-align: right; }
+.feed-done-card {
+  padding: 28px 18px;
+  text-align: center;
+  background: linear-gradient(140deg, var(--good-soft), var(--surface) 55%, var(--accent-soft));
+  border: 1.5px solid var(--good);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.done-title { font-size: 20px; }
+.done-text { margin: 6px 0 14px; color: var(--muted); }
+.feed-empty {
+  padding: 28px 16px;
+  color: var(--muted);
+  text-align: center;
+  background: var(--surface);
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+.btn-back-due { align-self: flex-start; }
+.btn-load-more { align-self: center; min-width: 180px; }
+
+/* ===== 11. Tra từ, Leitner ===== */
+.lookup-form { display: flex; flex-direction: column; gap: 8px; }
+#lookup-form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+#lookup-lang { width: auto; padding-inline: 8px; }
+.lookup-form label,
+.modal-section > label,
+.lang-form-row > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#lookup-status { margin: 8px 0; font-size: 13px; color: var(--muted); }
+.form-actions { display: grid; grid-template-columns: auto 1fr; gap: 8px; margin-top: 4px; }
+#related-words { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#related-words:empty { display: none; }
+#related-words li { display: inline-flex; align-items: center; min-height: 32px; font-size: 13px; }
+#related-words li:not(:has(button)) { padding: 4px 12px; background: var(--accent-soft); border-radius: 999px; }
+#related-words button { padding-inline: 14px; font-size: 13px; background: var(--accent-soft); border-radius: 999px; }
+.box-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.box-item { padding: 10px; text-align: center; background: var(--danger-soft); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.box-item:nth-child(2) { background: var(--warn-soft); }
+.box-item:nth-child(3) { background: var(--info-soft); }
+.box-item:nth-child(4) { background: var(--good-soft); }
+.box-item dt { font-size: 12px; color: var(--muted); }
+.box-item dd { font-weight: 700; color: var(--text); }
+
+/* ===== 12. Hộp thoại & Bottom Sheet (dvh + slide-up) ===== */
+.bottom-sheet {
+  width: min(520px, calc(100% - 24px));
+  max-height: 86vh;
+  max-height: 86dvh;
+  margin: auto;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--surface);
+}
+.bottom-sheet[open] {
+  animation: sheet-in var(--t-mid) var(--ease-snappy);
+}
+.bottom-sheet::backdrop {
+  background: var(--backdrop);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(20px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-head .panel-title { margin: 0; }
+.modal-section { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 2px dashed var(--border); }
+.modal-section h3 { font-size: 14px; color: var(--accent); }
+.modal-hint { font-size: 12px; color: var(--danger); }
+.modal-hint-soft { font-size: 12px; color: var(--muted); }
+#import-review { max-height: 260px; overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
+#import-review:empty { display: none; }
+#import-review label, #import-review li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+#import-review li > label { flex: 1; min-width: 0; padding: 0; border: 0; }
+#data-status, #lang-modal-status { margin-top: 10px; font-size: 13px; color: var(--good); text-align: center; }
+
+/* Form thêm/quản lý kệ ngôn ngữ */
+.lang-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lang-emoji-field { max-width: 96px; }
+.lang-form-row:first-of-type { grid-template-columns: 88px minmax(0, 1fr); }
+.checkbox-inline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.lang-manage-list { display: flex; flex-direction: column; gap: 6px; }
+.lang-manage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.lang-manage-meta { display: flex; flex-direction: column; min-width: 0; }
+.lang-manage-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.lang-manage-sub { font: 12px var(--mono); color: var(--muted); }
+.btn-del-lang {
+  flex: none;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  box-shadow: none;
+}
+
+/* ===== 13. Toast hoàn tác ===== */
+#undo-toast {
+  position: fixed;
+  right: 12px;
+  bottom: 24px;
+  left: 12px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: fit-content;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 8px 8px 8px 16px;
+  font-size: 14px;
+  color: var(--bg);
+  background: var(--text);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  animation: toast-in var(--t-fast) var(--ease-snappy);
+}
+.undo-toast-text { padding-block: 6px; }
+.btn-undo {
+  flex: none;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+
+/* ===== 14. Responsive & Công thái học di động ===== */
+#mobile-bottom-nav { display: none; }
+
+@media (min-width: 960px) {
+  .shell-grid { grid-template-columns: 260px minmax(0, 1fr) 310px; }
+  #col-left, #col-right {
+    position: sticky;
+    top: 84px;
+    max-height: calc(100vh - 96px);
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+    padding: 0 3px 10px;
+    scrollbar-width: thin;
+  }
+  #col-left > *, #col-right > * { flex-shrink: 0; }
+}
+
+@media (max-width: 959.98px) {
+  #app-shell {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding:
+      max(10px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 20px)
+      max(12px, env(safe-area-inset-left));
+  }
+  #top-bar { top: 4px; gap: 8px 10px; margin-bottom: 12px; padding: 10px; }
+  .window-title { font-size: 16px; }
+  .theme-switcher { order: 1; width: 100%; }
+  .top-stats { order: 2; display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+  .top-stat { min-width: 0; padding-inline: 2px; }
+  .btn-window { order: 3; width: 100%; }
+  .shell-grid { grid-template-columns: minmax(0, 1fr); }
+
+  /* Bottom Sheet trượt đúng từ đáy trên điện thoại */
+  .bottom-sheet {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+  }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateY(36px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  #col-left, #col-right { display: none; }
+  #app-shell[data-active-tab="lookup"] #col-center,
+  #app-shell[data-active-tab="vault"] #col-center,
+  #app-shell[data-active-tab="me"] #col-center { display: none; }
+  #app-shell[data-active-tab="lookup"] #col-right,
+  #app-shell[data-active-tab="vault"] #col-right,
+  #app-shell[data-active-tab="me"] #col-left { display: flex; }
+  #app-shell[data-active-tab="lookup"] #leitner-stats,
+  #app-shell[data-active-tab="lookup"] .stamp-book,
+  #app-shell[data-active-tab="vault"] #lookup-box { display: none; }
+
+  #mobile-bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px max(6px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left));
+    background: var(--nav-glass);
+    border-top: 1.5px solid var(--border-strong);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    backdrop-filter: blur(14px) saturate(1.4);
+  }
+  #mobile-bottom-nav button {
+    min-height: 52px;
+    padding: 4px 2px;
+    font-size: 12px;
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  #mobile-bottom-nav button[aria-current="page"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  #undo-toast { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 10px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, #undo-toast, .bottom-sheet[open], .is-stagger-in, .tap-heart { animation: none; }
+  button, .feed-card, .vocab-post, .spoiler, .veil, #top-bar { transition: none; }
+}
