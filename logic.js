@@ -209,7 +209,7 @@ export function buildFeed(words, today, { size = DAILY_TARGET_CAP, langId = null
   const reviewedToday = [];
 
   for (const w of active) {
-    const lvl = Number(w.level ?? w.box) || 0;
+        const lvl = Number(w.level ?? w.box) || 0;
     if (w.lastReviewedDate === today) {
       reviewedToday.push(w);
     } else if (w.lastReviewedDate && w.dueDate && w.dueDate <= today) {
