@@ -1,15 +1,37 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="y2k-pastel">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#FEFDF9">
+  <meta name="theme-color" content="#FFF1F6">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="NOTEKA">
   <title>NOTEKA's World</title>
+  <script>
+    (function () {
+      var colors = {
+        'y2k-pastel': '#FFF1F6',
+        'matcha-pixel': '#F6F1E3',
+        'midnight-ink': '#12131C',
+        'pocket-paper': '#E9E7DA',
+        'arcade-secret': '#0B0B10'
+      };
+      var t = 'y2k-pastel';
+      try {
+        var saved = localStorage.getItem('noteka_theme');
+        if (saved && colors[saved]) t = saved;
+      } catch (e) {}
+      document.documentElement.dataset.theme = t;
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', colors[t]);
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600;700&family=VT323&display=swap">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
@@ -23,8 +45,13 @@
     <p id="auth-status" role="status" aria-live="polite">Đang kiểm tra phiên đăng nhập…</p>
   </section>
 
+  <aside id="sw-update-banner" class="notice-bar is-update" role="status" aria-live="polite" hidden>
+    <p>NOTEKA vừa có bản mới.</p>
+    <button type="button" id="btn-sw-reload">Chạm để tải lại</button>
+  </aside>
+
   <aside id="pwa-safari-banner" class="notice-bar" hidden>
-    <p>iPhone: bấm nút <strong>Chia sẻ</strong> → <strong>Thêm vào MH chính</strong> để giữ dữ liệu an toàn hơn.</p>
+    <p>iPhone: xuất Backup → bấm <strong>Chia sẻ</strong> → <strong>Thêm vào MH chính</strong> → nhập lại Backup để giữ sổ bền hơn.</p>
     <button type="button" id="btn-pwa-dismiss" class="btn-dismiss" aria-label="Đóng nhắc nhở">✕</button>
   </aside>
 
@@ -38,11 +65,30 @@
         <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
       </div>
       <h1 class="window-title">NOTEKA's World</h1>
+
+      <div id="theme-switcher" class="theme-switcher" role="group" aria-label="Đổi giao diện màu">
+        <button type="button" class="theme-chip" data-theme-pick="y2k-pastel" aria-pressed="false" title="Y2K Pastel">
+          <span class="theme-swatch" data-swatch="y2k-pastel" aria-hidden="true"></span><span>Pastel</span>
+        </button>
+        <button type="button" class="theme-chip" data-theme-pick="matcha-pixel" aria-pressed="false" title="Matcha Pixel">
+          <span class="theme-swatch" data-swatch="matcha-pixel" aria-hidden="true"></span><span>Matcha</span>
+        </button>
+        <button type="button" class="theme-chip" data-theme-pick="midnight-ink" aria-pressed="false" title="Midnight Ink">
+          <span class="theme-swatch" data-swatch="midnight-ink" aria-hidden="true"></span><span>Đêm</span>
+        </button>
+        <button type="button" class="theme-chip" data-theme-pick="pocket-paper" aria-pressed="false" title="Pocket Paper">
+          <span class="theme-swatch" data-swatch="pocket-paper" aria-hidden="true"></span><span>Giấy</span>
+        </button>
+        <button type="button" class="theme-chip" data-theme-pick="arcade-secret" aria-pressed="false" title="Arcade Secret (Chuỗi 5 ngày hoặc 100 từ)">
+          <span class="theme-swatch" data-swatch="arcade-secret" aria-hidden="true"></span><span>Arcade</span>
+        </button>
+      </div>
+
       <dl class="top-stats">
-        <div class="top-stat"><dt>TODAY</dt><dd id="stat-today">0</dd></div>
-        <div class="top-stat"><dt>TOTAL</dt><dd id="stat-total">0</dd></div>
-        <div class="top-stat"><dt>Streak</dt><dd id="stat-streak">0</dd></div>
-        <div class="top-stat"><dt>Mực nạp</dt><dd id="stat-ink">0%</dd></div>
+        <div class="top-stat"><dt>TODAY</dt><dd id="stat-today" class="pixel-num">0</dd></div>
+        <div class="top-stat"><dt>TOTAL</dt><dd id="stat-total" class="pixel-num">0</dd></div>
+        <div class="top-stat"><dt>Streak</dt><dd id="stat-streak" class="pixel-num">0</dd></div>
+        <div class="top-stat"><dt>Mực nạp</dt><dd id="stat-ink" class="pixel-num">0%</dd></div>
       </dl>
       <button type="button" id="btn-open-data" class="btn-window" aria-haspopup="dialog">Quăng File / Sao lưu</button>
     </header>
@@ -50,13 +96,14 @@
     <div class="shell-grid">
       <aside id="col-left" class="shell-col">
         <div id="miniroom-slot" class="window-card">
-          <p class="slot-placeholder">Phòng nhỏ sắp mở ở v0.2</p>
+          <p class="slot-placeholder">Góc Pet Pixel sẽ lên sóng ở Sprint 2–3.</p>
         </div>
 
-        <section class="profile-card window-card" aria-label="Hồ sơ">
+        <section id="pro5-card" class="profile-card window-card" aria-label="Hồ sơ">
           <p id="profile-name" class="profile-name">Bạn</p>
           <p id="profile-handle" class="profile-handle"></p>
           <p id="profile-status" class="profile-status">Hôm nay chưa ôn từ nào.</p>
+          <p class="profile-local-note">Dữ liệu lưu trực tiếp trên thiết bị này.</p>
         </section>
 
         <nav class="side-menu window-card" aria-label="Menu phụ">
@@ -77,11 +124,13 @@
           <input type="search" id="search-input" placeholder="Tìm trong tủ…" aria-label="Tìm trong tủ" autocomplete="off">
           <select id="lang-select" aria-label="Chọn kệ ngôn ngữ">
             <option value="all">Tất cả kệ</option>
-            <option value="en">English</option>
-            <option value="fr">Français</option>
-            <option value="ko">한국어</option>
-            <option value="jp">日本語</option>
+            <option value="en">🇬🇧 English</option>
+            <option value="jp">🇯🇵 日本語</option>
+            <option value="fr">🇫🇷 Français</option>
+            <option value="ko">🇰🇷 한국어</option>
+            <option value="general">🗂️ Chung</option>
           </select>
+          <button type="button" id="btn-add-lang" class="btn-add-lang" aria-haspopup="dialog" title="Quản lý & thêm kệ ngôn ngữ">+ Kệ</button>
         </form>
         <nav id="stories-bar" aria-label="Chủ đề"></nav>
         <div id="feed-list"></div>
@@ -97,9 +146,10 @@
             <input type="text" id="lookup-query" placeholder="Nhập từ cần tra" aria-label="Từ cần tra" autocomplete="off" autocapitalize="off" required>
             <select id="lookup-lang" aria-label="Ngôn ngữ của từ">
               <option value="en">EN</option>
+              <option value="jp">JP</option>
               <option value="fr">FR</option>
               <option value="ko">KO</option>
-              <option value="jp">JP</option>
+              <option value="general">CHUNG</option>
             </select>
             <button type="submit" id="btn-lookup">Tra</button>
           </form>
@@ -121,10 +171,10 @@
         <section id="leitner-stats" class="window-card">
           <h2 class="panel-title">Tủ Leitner</h2>
           <dl class="box-list">
-            <div class="box-item"><dt>Ngăn 1 · 1 ngày</dt><dd data-box-count="1">0</dd></div>
-            <div class="box-item"><dt>Ngăn 2 · 3 ngày</dt><dd data-box-count="2">0</dd></div>
-            <div class="box-item"><dt>Ngăn 3 · 7 ngày</dt><dd data-box-count="3">0</dd></div>
-            <div class="box-item"><dt>Ngăn 4 · 14 ngày</dt><dd data-box-count="4">0</dd></div>
+            <div class="box-item"><dt>Ngăn 1 · 1 ngày</dt><dd data-box-count="1" class="pixel-num">0</dd></div>
+            <div class="box-item"><dt>Ngăn 2 · 3 ngày</dt><dd data-box-count="2" class="pixel-num">0</dd></div>
+            <div class="box-item"><dt>Ngăn 3 · 7 ngày</dt><dd data-box-count="3" class="pixel-num">0</dd></div>
+            <div class="box-item"><dt>Ngăn 4 · 14 ngày</dt><dd data-box-count="4" class="pixel-num">0</dd></div>
           </dl>
         </section>
 
@@ -144,7 +194,7 @@
     </nav>
   </div>
 
-  <dialog id="data-modal" class="window-card" aria-labelledby="data-title">
+  <dialog id="data-modal" class="window-card bottom-sheet" aria-labelledby="data-title">
     <form method="dialog" class="modal-head">
       <h2 id="data-title" class="panel-title">Quăng File / Sao lưu</h2>
       <button type="submit" class="btn-dismiss" aria-label="Đóng">✕</button>
@@ -171,9 +221,50 @@
     <p id="data-status" role="status" aria-live="polite"></p>
   </dialog>
 
+  <dialog id="lang-modal" class="window-card bottom-sheet" aria-labelledby="lang-modal-title">
+    <form method="dialog" class="modal-head">
+      <h2 id="lang-modal-title" class="panel-title">Kệ ngôn ngữ & Chủ đề</h2>
+      <button type="submit" class="btn-dismiss" aria-label="Đóng">✕</button>
+    </form>
+
+    <form id="custom-lang-form" class="modal-section">
+      <h3>Thêm kệ mới</h3>
+      <div class="lang-form-row">
+        <label class="lang-emoji-field">Icon
+          <input type="text" id="new-lang-emoji" value="🏷️" maxlength="6" autocomplete="off">
+        </label>
+        <label class="lang-name-field">Tên kệ (tối đa 20 ký tự)
+          <input type="text" id="new-lang-name" placeholder="VD: Tâm lý học, Tiếng Đức..." maxlength="20" required autocomplete="off">
+        </label>
+      </div>
+      <div class="lang-form-row">
+        <label>Mã kệ (viết liền)
+          <input type="text" id="new-lang-code" placeholder="VD: psy, de, slang" maxlength="12" autocomplete="off" autocapitalize="off">
+        </label>
+        <label>Mã giọng đọc (tùy chọn)
+          <input type="text" id="new-lang-speech" placeholder="VD: en-US, de-DE" maxlength="12" autocomplete="off">
+        </label>
+      </div>
+      <label class="checkbox-inline">
+        <input type="checkbox" id="new-lang-lookup">
+        <span>Bật tự động tra từ điển (chỉ dùng cho ngoại ngữ phổ biến)</span>
+      </label>
+      <button type="submit" id="btn-save-lang">Tạo kệ mới</button>
+    </form>
+
+    <section class="modal-section">
+      <h3>Các kệ hiện có</h3>
+      <p class="modal-hint-soft">Xóa kệ sẽ chuyển toàn bộ từ sang kệ <strong>Chung</strong>, không làm mất từ.</p>
+      <ul id="custom-lang-list" class="lang-manage-list"></ul>
+    </section>
+
+    <p id="lang-modal-status" role="status" aria-live="polite"></p>
+  </dialog>
+
   <div id="undo-toast" role="status" aria-live="polite" hidden></div>
 
   <noscript>NOTEKA cần bật JavaScript để chạy.</noscript>
-<script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/theme.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
