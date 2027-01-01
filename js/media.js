@@ -2,8 +2,9 @@
 // Khi IndexedDB không dùng được (Private Mode, bị chặn, đầy bộ nhớ) → giữ tạm trong RAM.
 const DB_NAME = 'noteka_media_v2';
 const STORE = 'images';
-const SIZE = 320;
+const DEFAULT_SIZE = 320;
 const TARGET_BYTES = 30 * 1024;
+const MAX_INPUT_BYTES = 15 * 1024 * 1024; // chặn ảnh 48MP làm tràn RAM iOS Safari
 const OPEN_TIMEOUT_MS = 4000;
 
 const memory = new Map(); // id -> Blob (chỉ dùng khi ghi IndexedDB thất bại)
@@ -18,7 +19,7 @@ function openDb() {
       if (settled) { db?.close(); return; }
       settled = true;
       clearTimeout(timer);
-      if (!db) dbPromise = null; // lần gọi sau thử lại
+      if (!db) dbPromise = null;
       resolve(db);
     };
     const timer = setTimeout(() => done(null), OPEN_TIMEOUT_MS);
@@ -29,7 +30,6 @@ function openDb() {
       };
       request.onsuccess = () => {
         const db = request.result;
-        // Cho phép deleteDatabase / nâng version ở tab khác mà không bị treo
         db.onversionchange = () => { db.close(); dbPromise = null; };
         db.onclose = () => { dbPromise = null; };
         done(db);
@@ -43,7 +43,6 @@ function openDb() {
   return dbPromise;
 }
 
-// Chạy 1 transaction; resolve khi transaction đã commit xong.
 async function run(mode, work) {
   const db = await openDb();
   if (!db) throw new Error('IndexedDB không khả dụng.');
@@ -106,39 +105,38 @@ async function decodeImage(blob) {
   }
 }
 
-function drawSquare(source, background) {
+function drawSquare(source, size, background) {
   const width = source.naturalWidth || source.width;
   const height = source.naturalHeight || source.height;
   if (!width || !height) throw new Error('Ảnh có kích thước không hợp lệ.');
   const side = Math.min(width, height);
   const canvas = document.createElement('canvas');
-  canvas.width = SIZE;
-  canvas.height = SIZE;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Trình duyệt không tạo được canvas.');
   if (background) {
     ctx.fillStyle = background;
-    ctx.fillRect(0, 0, SIZE, SIZE);
+    ctx.fillRect(0, 0, size, size);
   }
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, SIZE, SIZE);
+  ctx.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
   return canvas;
 }
 
 const toBlob = (canvas, type, quality) =>
   new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 
-// WebP 0.78; Safari không mã hóa được WebP (trả về PNG) → JPEG 0.80 nền trắng.
-// Nếu vẫn > 30KB thì hạ chất lượng dần.
-async function compress(source) {
+// WebP 0.78; Safari không xuất được WebP (trả về PNG) → tự đổi sang JPEG 0.80 nền trắng.
+async function compress(source, size) {
   let type = 'image/webp';
   let quality = 0.78;
-  let canvas = drawSquare(source);
+  let canvas = drawSquare(source, size);
   let blob = await toBlob(canvas, type, quality);
   if (!blob || blob.type !== type) {
     type = 'image/jpeg';
     quality = 0.8;
-    canvas = drawSquare(source, '#ffffff');
+    canvas = drawSquare(source, size, '#ffffff');
     blob = await toBlob(canvas, type, quality);
   }
   while (blob && blob.size > TARGET_BYTES && quality > 0.35) {
@@ -149,14 +147,18 @@ async function compress(source) {
   return blob;
 }
 
-export async function saveImageFile(id, fileOrBlob) {
+export async function saveImageFile(id, fileOrBlob, { size = DEFAULT_SIZE } = {}) {
   if (!id) throw new Error('Thiếu id ảnh.');
   if (!(fileOrBlob instanceof Blob)) throw new Error('Dữ liệu ảnh phải là File hoặc Blob.');
+  if (fileOrBlob.size > MAX_INPUT_BYTES) {
+    throw new Error('Ảnh vượt quá giới hạn 15MB. Hãy chọn ảnh nhẹ hơn.');
+  }
+  const targetSize = Math.max(64, Math.min(512, Math.trunc(Number(size)) || DEFAULT_SIZE));
   const source = await decodeImage(fileOrBlob);
   try {
-    const blob = await compress(source);
+    const blob = await compress(source, targetSize);
     await putBlob(id, blob);
-    return { id, sizeBytes: blob.size };
+    return { id, sizeBytes: blob.size, width: targetSize, height: targetSize };
   } finally {
     source.close?.();
   }
@@ -199,17 +201,16 @@ const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
 });
 
 function dataUrlToBlob(dataUrl) {
-  const match = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  const match = /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
   if (!match) return null;
   try {
-    const bytes = Uint8Array.from(atob(match[2]), (ch) => ch.charCodeAt(0));
+    const bytes = Uint8Array.from(atob(match[2].replace(/\s+/g, '')), (ch) => ch.charCodeAt(0));
     return new Blob([bytes], { type: match[1] });
   } catch {
     return null;
   }
 }
 
-// allowedIds (mảng/Set): chỉ xuất các ảnh này; bỏ trống → xuất hết.
 export async function exportAllImagesBase64(allowedIds) {
   const allowed = allowedIds ? new Set(allowedIds) : null;
   const blobs = new Map();
@@ -217,7 +218,6 @@ export async function exportAllImagesBase64(allowedIds) {
     const [keys, values] = await run('readonly', (store) => [store.getAllKeys(), store.getAll()]);
     keys.result.forEach((key, i) => blobs.set(String(key), values.result[i]));
   } catch (error) {
-    // DB mở được mà đọc lỗi → báo lỗi, tránh xuất bản sao lưu thiếu ảnh
     if (await openDb()) throw error;
   }
   memory.forEach((blob, id) => blobs.set(id, blob));
@@ -229,7 +229,6 @@ export async function exportAllImagesBase64(allowedIds) {
   return result;
 }
 
-// Ghi nguyên byte đã xuất (không nén lại). Trả về số ảnh nhập được.
 export async function importAllImagesBase64(map) {
   let count = 0;
   for (const [id, dataUrl] of Object.entries(map || {})) {
