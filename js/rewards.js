@@ -87,6 +87,7 @@ export function evaluateChest(oldCorrect, newCorrect) {
   if (oldScore === 10 && newScore === 10) chestTier = 'legendary';
   else if (oldScore >= 8 && newScore >= 4) chestTier = 'epic';
   else if (oldScore === 10) chestTier = 'rare';
+  else if (oldScore >= 7 && newScore >= 8) chestTier = 'rare';
   else if (oldScore >= 7) chestTier = 'common';
   return { chestTier, retryAllowed: chestTier === null };
 }
