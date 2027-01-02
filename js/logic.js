@@ -263,14 +263,14 @@ export function buildFeed(words, today, { size = DAILY_TARGET_CAP, langId = null
  */
 export function attachCardGestures(
   card,
-  { reveal, remember, onAlreadyScored, isScored = () => false, now = () => performance.now() }
+  { reveal, remember, onAlreadyScored, isScored = () => false, now = () => performance.now(), initiallyRevealed = false }
 ) {
   const GUARD_MS = 450;
   const DOUBLE_TAP_WINDOW_MS = 300;
   const TAP_SLOP_PX = 24;
   const SCROLL_SLOP_PX = 10;
 
-  let revealedAt = null;
+  let revealedAt = initiallyRevealed ? 0 : null;
   let lastTap = null;
   let pointerDownPos = null;
 
