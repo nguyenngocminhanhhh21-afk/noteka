@@ -9,6 +9,7 @@ import {
 import { dayKey, statusOf, attachCardGestures, DAILY_TARGET_CAP } from './logic.js';
 import { saveImageFile, getImageUrl } from './media.js';
 import { playWordAudio, hasSpeechSupport, peekAudioUrl, buildRubyFragment } from './lookup.js';
+import { shareReceiptImage } from './pro5.js';
 
 const DOGEAR_TOPIC = '__dogear__';
 const QUICK_INBOX_TOPIC = '__inbox__';
@@ -740,7 +741,27 @@ function buildSessionReceipt() {
     );
   }
 
-  const btnGroup = el('div', 'receipt-actions');
+   const btnGroup = el('div', 'receipt-actions');
+  const shareBtn = button('btn-receipt-primary', '📸 Chia sẻ ảnh Hóa đơn', async () => {
+    shareBtn.disabled = true;
+    shareBtn.textContent = 'Đang vẽ ảnh…';
+    try {
+      const res = await shareReceiptImage({
+        scoredCount,
+        totalInSession,
+        rememberedCount,
+        againCount,
+        sessionCoins,
+        featuredQuote: featured ? `★ [${featured.word}] "${featured.text}"` : '',
+        hideQuote: session.hideReceiptNote
+      });
+      if (res?.method === 'download') showToast('Đã tải ảnh Hóa đơn về máy!');
+    } finally {
+      shareBtn.disabled = false;
+      shareBtn.textContent = '📸 Chia sẻ ảnh Hóa đơn';
+    }
+  });
+  btnGroup.append(shareBtn);
   if (progress.totalActive < DAILY_TARGET_CAP) {
     btnGroup.append(button('btn-receipt-primary', `Thêm từ cho đủ bộ ${DAILY_TARGET_CAP}`, () => {
       window.dispatchEvent(new CustomEvent('noteka:navigate', { detail: { tab: 'lookup' } }));
