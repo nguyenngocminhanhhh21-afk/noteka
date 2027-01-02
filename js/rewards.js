@@ -21,24 +21,22 @@ const CHEST_ODDS = Object.freeze({
 });
 
 // ---------- Tiện ích ----------
-// Ngày địa phương "YYYY-MM-DD", cùng định dạng với store.js
+// Ngày học reset lúc 04:00 giờ địa phương, đồng bộ 100% với store.js & logic.js
 function dayKey(ts = Date.now(), offsetDays = 0) {
-  const d = new Date(ts);
-  d.setDate(d.getDate() + offsetDays);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const base = studyDayKey(new Date(ts));
+  return offsetDays ? addDays(base, offsetDays) : base;
 }
 
-// Tuần lịch bắt đầu từ Thứ Hai (giờ địa phương)
+// Tuần lịch bắt đầu từ Thứ Hai (theo mốc 04:00 sáng)
 function weekStartKey(now = Date.now()) {
-  return dayKey(now, -((new Date(now).getDay() + 6) % 7));
+  const shifted = new Date(now - 4 * 3600 * 1000);
+  return dayKey(now, -((shifted.getDay() + 6) % 7));
 }
 
 // Ngày đầu tiên của chuỗi, dùng để phân biệt chuỗi cũ / chuỗi mới
 function streakStartKey(lastActiveDate, length) {
   if (!lastActiveDate || length < 1) return 'none';
-  const [y, m, d] = lastActiveDate.split('-').map(Number);
-  return dayKey(new Date(y, m - 1, d, 12).getTime(), -(length - 1));
+  return addDays(lastActiveDate, -(length - 1));
 }
 
 function emit(name, detail) {
@@ -326,14 +324,14 @@ export function recordMonsterVictory(monsterId, now = Date.now()) {
 // ---------- Trùm "Từ Cứng Đầu" ----------
 export function getStubbornWords() {
   return context().state.cards
-    .filter((card) => card.wrongCount >= STUBBORN_MIN_WRONG)
+    .filter((card) => !card.deletedAt && card.wrongCount >= STUBBORN_MIN_WRONG)
     .sort((a, b) => b.wrongCount - a.wrongCount);
 }
 
 // Chỉ gọi khi người chơi trả lời ĐÚNG
 export function recordStubbornHit(cardId, now = Date.now()) {
   const { state, c } = context();
-  const card = state.cards.find((item) => item.id === cardId);
+  const card = state.cards.find((item) => !item.deletedAt && item.id === cardId);
   if (!card) return { ok: false, reason: 'NOT_FOUND' };
   if (card.wrongCount < STUBBORN_MIN_WRONG) return { ok: false, reason: 'NOT_STUBBORN' };
 
@@ -361,7 +359,7 @@ export function canStartRewardedBoss(now = Date.now()) {
   const { state, c } = context();
   const weekKey = weekStartKey(now);
   const today = dayKey(now);
-  const reviewed = state.cards.filter((card) => card.lastReviewedDate
+  const reviewed = state.cards.filter((card) => !card.deletedAt && card.lastReviewedDate
     && card.lastReviewedDate >= weekKey && card.lastReviewedDate <= today).length;
 
   let reason = null;
