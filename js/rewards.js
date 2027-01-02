@@ -3,6 +3,7 @@
 // Đọc/ghi qua getState()/saveState() của store.js. Không đụng DOM.
 // ==========================================================================
 import { getState, saveState } from './store.js';
+import { dayKey as studyDayKey, addDays } from './logic.js';
 import {
   OUTFIT_TIERS, SHARD_COST, STREAK_BONE_INTERVAL, MAX_STREAK_BONES,
   PLUSHIE_UNLOCK_KILLS, BOSS_WEEKLY_MIN_REVIEWS, PITY_LIMITS, STREAK_DOGS,
