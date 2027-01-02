@@ -1,5 +1,5 @@
-// NOTEKA — Service Worker (Offline Cache · v1.5.0)
-const CACHE_NAME = 'noteka-v1.5.1';
+// NOTEKA — Service Worker (Offline Cache · v1.5.2)
+const CACHE_NAME = 'noteka-v1.5.2';
 
 const APP_SHELL = [
   './',
@@ -17,6 +17,10 @@ const APP_SHELL = [
   './js/parser.js',
   './js/lookup.js',
   './js/theme.js',
+  './js/catalog.js',
+  './js/rewards.js',
+  './js/sprite-loader.js',
+  './js/pro5.js',
   './js/feed.js',
   './js/app.js'
 ];
