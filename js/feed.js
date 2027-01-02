@@ -44,6 +44,7 @@ const session = {
   queue: [],        // hàng đợi hiển thị (có thể chèn lại 1 lần khi bấm "Ôn lại sau")
   requeued: new Set(),
   scored: new Map(), // cardId -> { action, coins, isCrit }
+  bonusAwarded: 0,   // +Xu thưởng chốt phiên, ghi tại scoreCard()
   hideReceiptNote: false,
   finishedToday: false,
   staggerNext: true
@@ -264,6 +265,7 @@ function startNewSession({ stagger = true } = {}) {
   session.queue = [...session.ids];
   session.requeued.clear();
   session.scored.clear();
+  session.bonusAwarded = 0;
   session.finishedToday = false;
   session.staggerNext = stagger;
   revealed.clear();
@@ -427,6 +429,11 @@ function scoreCard(card, action, node, coords = null, isRequeueSlot = false) {
 
   if (!isBrowsing()) {
     session.scored.set(card.id, { action, coins, isCrit });
+    // Chốt thưởng +20 Xu (store chỉ cấp 1 lần/ngày) khi chấm đủ 12 thẻ khác nhau
+    if (session.ids.length >= DAILY_TARGET_CAP && session.scored.size >= session.ids.length) {
+      const bonusRes = claimTodaySessionBonus(session.ids);
+      if (bonusRes.awarded) session.bonusAwarded = bonusRes.deltaCoins;
+    }
     // Chèn lại 1 lần ở cuối phiên nếu bấm "Ôn lại sau"
     if (action === 'again' && !session.requeued.has(card.id)) {
       session.requeued.add(card.id);
@@ -655,7 +662,8 @@ function buildVocabPost(card, { index = 0, showOnboard = false, isRequeueSlot = 
       // Thẻ đã chấm: chỉ nảy tim nhẹ kiểu IG, không cộng thêm Xu và không đè Undo
       spawnPixelHeartBurst(x, y);
     },
-    isScored: () => post.classList.contains('is-done')
+    isScored: () => post.classList.contains('is-done'),
+    initiallyRevealed: isOpenNow
   });
   gestureCleanups.push(cleanup);
 
@@ -682,12 +690,8 @@ function buildSessionReceipt() {
   const scoredCount = scoredEntries.length;
   const allScored = totalInSession > 0 && scoredCount >= totalInSession;
 
-  // Chốt thưởng +20 Xu duy nhất 1 lần/ngày khi chấm đủ 12 thẻ khác nhau
-  let bonusAwarded = 0;
-  if (allScored && totalInSession >= DAILY_TARGET_CAP) {
-    const bonusRes = claimTodaySessionBonus(session.ids);
-    if (bonusRes.awarded) bonusAwarded = bonusRes.deltaCoins;
-  }
+  // Chỉ đọc số thưởng đã chốt ở scoreCard(); Hoàn tác làm phiên chưa đủ thì tạm ẩn
+  const bonusAwarded = allScored ? session.bonusAwarded : 0;
 
   const rememberedCount = scoredEntries.filter(([, v]) => v.action === 'up').length;
   const againCount = scoredEntries.filter(([, v]) => v.action === 'again').length;
@@ -813,6 +817,7 @@ function render() {
     session.queue = [];
     session.scored.clear();
     session.requeued.clear();
+    session.bonusAwarded = 0;
     session.finishedToday = false;
     Object.assign(view, { uid, day: today });
   }
@@ -1065,7 +1070,10 @@ function drawStories() {
   if (!view.stories) return;
   const { container, active, onSelect } = view.stories;
   const list = activeCards().filter(inLang);
-  const topics = [...new Set(list.map((c) => c.topic).filter(Boolean))]
+  const topics = [...new Set(list
+    .filter((c) => c.needsMeaning !== true)
+    .map((c) => c.topic)
+    .filter((t) => t && t !== 'Chưa điền nghĩa'))]
     .sort((a, b) => a.localeCompare(b, 'vi'));
   const hasInbox = list.some((c) => c.needsMeaning);
 
