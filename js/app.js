@@ -7,7 +7,7 @@ import {
   AI_IMPORT_PROMPT, SAMPLE_IMPORT_JSON, analyzeImportPayload, commitImport,
   exportFullBackup, importFullBackup, previewFullBackup
 } from './store.js';
-import { lookupWord, fetchRelatedWords, peekAudioUrl, playWordAudio } from './lookup.js';
+import { lookupWord, fetchRelatedWords, peekAudioUrl, playWordAudio, initSpeechVoices } from './lookup.js';
 import { renderFeed, renderStories, renderStampGrid } from './feed.js';
 import { parseSmartInput } from './parser.js';
 
@@ -33,6 +33,7 @@ const view = { user: null, topic: 'all', statsQueued: false };
 let lookupSeq = 0;
 let lookupAudio = null;
 let pendingImport = null;
+let restoreSeq = 0;
 let searchTimer = 0;
 
 // ---------- Tiện ích ----------
@@ -65,7 +66,7 @@ function drawStories() {
 
 function refreshStats() {
   if (!view.user) return;
-  const { profile, cards, activityLog } = getState();
+  const { cards, activityLog } = getState();
   const active = cards.filter((c) => !c.deletedAt);
   const progress = getDailyProgress();
   const goal = progress.target || 12;
@@ -74,12 +75,6 @@ function refreshStats() {
   setText('stat-total', active.length);
   setText('stat-streak', progress.streak);
   setText('stat-ink', `${progress.coins} Xu`);
-
-  setText('profile-name', profile.displayName || view.user.email || 'Bạn');
-  setText('profile-handle', profile.handle ? `@${profile.handle.replace(/^@/, '')}` : '');
-  setText('profile-status', progress.count
-    ? `Hôm nay đã ôn ${progress.count}/${goal} từ · ${progress.coins} Xu.`
-    : `Hôm nay chưa ôn từ nào (mục tiêu ${goal} từ).`);
 
   const lang = $('lang-select').value;
   const counts = [0, 0, 0, 0];
@@ -436,8 +431,9 @@ function clearReview() {
 }
 
 function clearImport() {
-  ['import-text', 'import-file', 'import-source-name', 'restore-file'].forEach((id) => { $(id).value = ''; });
+  ['import-text', 'import-file', 'import-source-name'].forEach((id) => { $(id).value = ''; });
   clearReview();
+  clearRestorePreview();
 }
 
 async function loadImportFile() {
@@ -545,38 +541,74 @@ async function exportBackup() {
   }
 }
 
-async function restoreBackup() {
+function clearRestorePreview() {
+  restoreSeq += 1; // vô hiệu file đang đọc dở
+  $('restore-preview')?.remove();
+  $('restore-file').value = '';
+}
+
+function showRestorePreview(fileName, raw, info) {
+  const panel = el('div', 'restore-preview');
+  panel.id = 'restore-preview';
+
+  const list = el('ul');
+  list.append(
+    el('li', '', `${info.cardsCount} từ`),
+    el('li', '', `${info.coins} Xu`),
+    el('li', '', `${info.imagesCount} ảnh`)
+  );
+
+  const actions = el('div', 'form-actions');
+  const addButton = (label, className, onClick) => {
+    const btn = el('button', className, label);
+    btn.type = 'button';
+    btn.addEventListener('click', onClick);
+    actions.append(btn);
+  };
+  addButton('Gộp thêm vào tủ', '', () => { void applyRestore(raw, 'merge'); });
+  addButton('Thay thế toàn bộ', 'btn-danger', () => { void applyRestore(raw, 'replace'); });
+  addButton('Hủy', '', () => {
+    clearRestorePreview();
+    setText('data-status', 'Đã hủy khôi phục.');
+  });
+
+  panel.append(el('p', '', `File "${fileName}" chứa:`), list, actions);
+
   const input = $('restore-file');
-  const file = input.files?.[0];
+  (input.closest('label') || input).after(panel);
+}
+
+async function restoreBackup() {
+  const file = $('restore-file').files?.[0];
   if (!file || !view.user) return;
 
-  input.disabled = true;
+  $('restore-preview')?.remove();
+  const seq = ++restoreSeq;
   setText('data-status', 'Đang kiểm tra file sao lưu…');
   try {
     const raw = await file.text();
-    const info = previewFullBackup(raw);
-    const summary = `File "${file.name}" chứa: ${info.cardsCount} từ, ${info.coins} Xu, ${info.imagesCount} ảnh.`;
-    const wantMerge = window.confirm(
-      `${summary}\n\nBấm OK để GỘP thêm vào tủ hiện tại.\nBấm Cancel để xem tùy chọn THAY THẾ toàn bộ.`
-    );
-    let mode = null;
-    if (wantMerge) {
-      mode = 'merge';
-    } else if (window.confirm(`${summary}\n\nXác nhận THAY THẾ toàn bộ tủ hiện tại bằng file này?`)) {
-      mode = 'replace';
-    }
-    if (!mode) {
-      setText('data-status', 'Đã hủy khôi phục.');
-      return;
-    }
+    if (seq !== restoreSeq || !view.user) return;
+    showRestorePreview(file.name, raw, previewFullBackup(raw));
+    setText('data-status', 'Hãy chọn cách khôi phục.');
+  } catch (error) {
+    if (seq !== restoreSeq) return;
+    clearRestorePreview();
+    setText('data-status', `Khôi phục bị từ chối (dữ liệu cũ vẫn nguyên vẹn): ${error.message}`);
+  }
+}
 
-    setText('data-status', mode === 'merge' ? 'Đang gộp dữ liệu…' : 'Đang khôi phục toàn bộ…');
+async function applyRestore(raw, mode) {
+  if (!view.user) return;
+  const input = $('restore-file');
+  clearRestorePreview(); // gỡ 3 nút ngay để không bấm được 2 lần
+  input.disabled = true;
+  setText('data-status', mode === 'merge' ? 'Đang gộp dữ liệu…' : 'Đang khôi phục toàn bộ…');
+  try {
     const { cardsCount, imagesCount } = await importFullBackup(raw, { mode });
     setText('data-status', `Xong (${mode === 'merge' ? 'Gộp' : 'Thay thế'}): tủ hiện có ${cardsCount} thẻ và ${imagesCount} ảnh đã nạp.`);
   } catch (error) {
     setText('data-status', `Khôi phục bị từ chối (dữ liệu cũ vẫn nguyên vẹn): ${error.message}`);
   } finally {
-    input.value = '';
     input.disabled = false;
     if (view.user) {
       view.topic = 'all';
@@ -638,6 +670,7 @@ function bindUI() {
   on('btn-commit-import', 'click', commitPendingImport);
   on('btn-export-backup', 'click', exportBackup);
   on('restore-file', 'change', restoreBackup);
+  on('data-modal', 'close', clearRestorePreview); // đóng modal = hủy khôi phục đang chờ
 
   // Chạm nền mờ của data-modal để đóng Bottom Sheet
   $('data-modal')?.addEventListener('click', (e) => {
@@ -650,6 +683,11 @@ async function boot() {
   signIn.disabled = true;
   bindUI();
   setupPwaBanner();
+  try {
+    initSpeechVoices(); // iOS nạp danh sách giọng đọc bất đồng bộ
+  } catch (error) {
+    console.warn('[app] initSpeechVoices lỗi:', error);
+  }
   try {
     await Promise.race([media.initMedia?.(), new Promise((resolve) => setTimeout(resolve, 3000))]);
   } catch (error) {
