@@ -244,3 +244,155 @@ export function getMonstersByRound(round) {
 export function getTierEffect(tier) {
   return TIER_CONFIG[tier] || TIER_CONFIG.common;
 }
+
+// ==========================================================================
+// NOTEKA v1.5 — Cửa hàng 2.500 Xu (Khung Pro5 + Đồ trang trí Pet) & Pixel Fallback
+// ==========================================================================
+export const FRAME_CATALOG = Object.freeze([
+  { id: 'default-1', name: 'Khung Giấy Pastel', tier: 'free', price: 0, desc: 'Viền sổ tay bo mềm mặc định.', colors: ['#C2286B', '#FFE0EE'] },
+  { id: 'default-2', name: 'Khung Chấm Pixel', tier: 'free', price: 0, desc: 'Viền pixel chấm vuông cổ điển.', colors: ['#3A1D2E', '#F3B67A'] },
+  { id: 'frame-mint', name: 'Khung Trà Matcha', tier: 'common', price: 250, desc: 'Viền lá trà xanh dịu mắt kiểu góc học cozy.', colors: ['#4F6F2E', '#D8F3E7'] },
+  { id: 'frame-star', name: 'Khung Sao Đêm', tier: 'common', price: 250, desc: 'Bốn góc điểm sao vàng trên nền tím đêm.', colors: ['#65509F', '#FFD23F'] },
+  { id: 'frame-crown', name: 'Khung Vương Miện', tier: 'rare', price: 700, desc: 'Khung vàng hoàng kim dành cho dân cày chuỗi.', colors: ['#D99B00', '#FFF3B0'] },
+  { id: 'frame-arcade', name: 'Khung Arcade Động', tier: 'animated', price: 800, desc: 'Viền neon chạy nhịp retro, nổi bật trên Hóa đơn.', colors: ['#FFD23F', '#FF5CA8'] }
+]);
+
+export const DECOR_CATALOG = Object.freeze([
+  { id: 'decor-plant', name: 'Chậu Xương Rồng', price: 150, desc: 'Chậu cây pixel xanh mướt đặt góc sân Pet.' },
+  { id: 'decor-matcha', name: 'Ly Matcha Đá', price: 150, desc: 'Tiếp năng lượng cho cả chủ lẫn Pet lúc lướt từ.' },
+  { id: 'decor-lamp', name: 'Đèn Bàn Ấm', price: 200, desc: 'Ánh đèn vàng cho những phiên ôn bài cú đêm.' }
+]);
+// Tổng cửa hàng: 150 + 250 + 150 + 250 + 200 + 700 + 800 = 2.500 Xu
+
+export function getFrameMeta(frameId) {
+  return FRAME_CATALOG.find((f) => f.id === frameId) || FRAME_CATALOG[0];
+}
+
+export function getDecorMeta(decorId) {
+  return DECOR_CATALOG.find((d) => d.id === decorId) || null;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function makePixelSvg(size = 16, displayPx = 48, extraClass = '') {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('width', String(displayPx));
+  svg.setAttribute('height', String(displayPx));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `pixel-sprite ${extraClass}`.trim());
+  return svg;
+}
+
+function addPixelRect(svg, x, y, w, h, fill) {
+  const r = document.createElementNS(SVG_NS, 'rect');
+  r.setAttribute('x', String(x));
+  r.setAttribute('y', String(y));
+  r.setAttribute('width', String(w));
+  r.setAttribute('height', String(h));
+  r.setAttribute('fill', fill);
+  svg.appendChild(r);
+}
+
+export function createPetStageSvg(mood = 'sleep', displayPx = 64) {
+  const svg = makePixelSvg(16, displayPx, `pet-stage-svg is-${mood}`);
+  const p = (x, y, w, h, fill) => addPixelRect(svg, x, y, w, h, fill);
+
+  p(3, 14, 10, 1, 'rgba(0,0,0,0.16)');
+  p(12, 8, 2, 2, '#D98A4E');
+  p(3, 2, 2, 3, '#D98A4E');
+  p(10, 2, 2, 3, '#D98A4E');
+  p(4, 4, 7, 7, '#F3B67A');
+  p(5, 7, 5, 4, '#FFF3DF');
+  p(4, 11, 2, 3, '#D98A4E');
+  p(9, 11, 2, 3, '#D98A4E');
+  p(7, 8, 1, 1, '#3A1D2E');
+
+  if (mood === 'sleep') {
+    p(5, 6, 2, 1, '#3A1D2E');
+    p(9, 6, 2, 1, '#3A1D2E');
+    p(12, 1, 3, 1, '#7A5268');
+    p(13, 2, 1, 1, '#7A5268');
+    p(12, 3, 3, 1, '#7A5268');
+  } else if (mood === 'party') {
+    p(5, 6, 1, 1, '#3A1D2E');
+    p(6, 5, 1, 1, '#3A1D2E');
+    p(9, 5, 1, 1, '#3A1D2E');
+    p(10, 6, 1, 1, '#3A1D2E');
+    p(6, 9, 3, 1, '#C2286B');
+    p(1, 2, 1, 1, '#FFD23F');
+    p(14, 1, 1, 1, '#FFD23F');
+    p(14, 5, 1, 1, '#FF5CA8');
+    p(1, 7, 1, 1, '#5CE6A0');
+  } else {
+    p(5, 6, 1, 2, '#3A1D2E');
+    p(9, 6, 1, 2, '#3A1D2E');
+    p(6, 9, 3, 1, '#C2286B');
+  }
+  return svg;
+}
+
+export function createDecorSvg(decorId, displayPx = 32) {
+  const svg = makePixelSvg(16, displayPx, `decor-svg decor-${decorId}`);
+  const p = (x, y, w, h, fill) => addPixelRect(svg, x, y, w, h, fill);
+
+  if (decorId === 'decor-plant') {
+    p(5, 11, 6, 4, '#C97B53');
+    p(4, 10, 8, 1, '#E0976E');
+    p(7, 4, 2, 6, '#4F8F46');
+    p(5, 6, 2, 2, '#4F8F46');
+    p(9, 5, 2, 2, '#4F8F46');
+    p(7, 3, 2, 1, '#FF7EB6');
+  } else if (decorId === 'decor-matcha') {
+    p(9, 1, 1, 4, '#3A1D2E');
+    p(5, 5, 6, 1, '#D8E8F2');
+    p(5, 6, 6, 8, '#FFFDF5');
+    p(5, 8, 6, 6, '#6FA34B');
+    p(6, 7, 2, 2, '#CFE8F7');
+  } else if (decorId === 'decor-lamp') {
+    p(5, 13, 6, 2, '#5C4B6E');
+    p(7, 8, 2, 5, '#7A688E');
+    p(4, 3, 8, 5, '#FFD23F');
+    p(5, 4, 6, 3, '#FFF6B8');
+  }
+  return svg;
+}
+
+export function drawPetOnCanvas(ctx, mood, x, y, scale = 3) {
+  const prevSmooth = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  const r = (px, py, pw, ph, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x + px * scale, y + py * scale, pw * scale, ph * scale);
+  };
+  r(12, 8, 2, 2, '#D98A4E');
+  r(3, 2, 2, 3, '#D98A4E');
+  r(10, 2, 2, 3, '#D98A4E');
+  r(4, 4, 7, 7, '#F3B67A');
+  r(5, 7, 5, 4, '#FFF3DF');
+  r(4, 11, 2, 3, '#D98A4E');
+  r(9, 11, 2, 3, '#D98A4E');
+  r(7, 8, 1, 1, '#3A1D2E');
+
+  if (mood === 'sleep') {
+    r(5, 6, 2, 1, '#3A1D2E');
+    r(9, 6, 2, 1, '#3A1D2E');
+    r(12, 1, 3, 1, '#7A5268');
+    r(13, 2, 1, 1, '#7A5268');
+    r(12, 3, 3, 1, '#7A5268');
+  } else if (mood === 'party') {
+    r(5, 6, 1, 1, '#3A1D2E');
+    r(6, 5, 1, 1, '#3A1D2E');
+    r(9, 5, 1, 1, '#3A1D2E');
+    r(10, 6, 1, 1, '#3A1D2E');
+    r(6, 9, 3, 1, '#C2286B');
+    r(1, 2, 1, 1, '#FFD23F');
+    r(14, 1, 1, 1, '#FFD23F');
+    r(14, 5, 1, 1, '#FF5CA8');
+  } else {
+    r(5, 6, 1, 2, '#3A1D2E');
+    r(9, 6, 1, 2, '#3A1D2E');
+    r(6, 9, 3, 1, '#C2286B');
+  }
+  ctx.imageSmoothingEnabled = prevSmooth;
+}
